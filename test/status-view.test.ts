@@ -15,6 +15,8 @@ const FIRST_FRAME_COLUMNS = 24
 // Mirrors of the card layout facts, used only to measure the header.
 const GLYPH_COLUMNS = 2
 const ACTION_GAP = 1
+// The gap between the two actions; the model and the card share it.
+const RESET_GAP = 1
 // The user's wording: the full product name, then the short one.
 const FULL_NAME = "DeepSeek search/fetch"
 const SHORT_NAME = "DeepSeek"
@@ -68,12 +70,18 @@ function titleColumns(rows: SidebarRows): number {
   return (rows.glyph ? GLYPH_COLUMNS : 0) + textColumns(rows.title)
 }
 
+/** Width of both actions side by side, the gap between them included. */
+function actionsColumns(rows: SidebarRows): number {
+  const reset = rows.resetAction
+  if (reset === undefined || reset === "") return textColumns(rows.action)
+  return textColumns(rows.action) + RESET_GAP + textColumns(reset)
+}
+
 /** Width the whole header needs: inline it is one row, otherwise the wider of the two. */
 function headerColumns(rows: SidebarRows): number {
   if (!rows.clickable) return titleColumns(rows)
-  const action = textColumns(rows.action)
-  if (rows.actionBelow) return Math.max(titleColumns(rows), action)
-  return titleColumns(rows) + ACTION_GAP + action
+  if (rows.actionBelow) return Math.max(titleColumns(rows), actionsColumns(rows))
+  return titleColumns(rows) + ACTION_GAP + actionsColumns(rows)
 }
 
 /** One title row, the optional action row, the optional hint, then the body. */
@@ -91,6 +99,10 @@ function assertRowsFit(rows: SidebarRows, width = SIDEBAR_COLUMNS) {
   assert.ok(titleColumns(rows) <= width, `title row fits at ${width}: ${rows.title}`)
   if (rows.clickable) {
     assert.ok(textColumns(rows.action) <= width, `action fits at ${width}: ${rows.action}`)
+    assert.ok(
+      rows.resetAction !== undefined && textColumns(rows.resetAction) <= width,
+      `reset fits at ${width}: ${rows.resetAction}`,
+    )
     if (!rows.actionBelow) {
       assert.ok(headerColumns(rows) <= width, `inline header fits at ${width}: ${headerColumns(rows)}`)
     }
@@ -117,6 +129,7 @@ function assertStatusRows(
   assert.equal(rows.clickable, true)
   assert.equal(rows.hint, undefined)
   assert.ok(rows.action?.includes(verb), `action says ${verb}`)
+  assert.ok(rows.resetAction?.includes("重置"), "the reset sits beside the action")
   assert.ok(rows.title.length > 0, "title is not empty")
   assert.equal(rows.lines.length, 3)
   for (const line of rows.lines) assert.equal(typeof line, "string")
@@ -158,6 +171,7 @@ test("a missing API key reports the fix on its own row instead of an action", ()
   assert.equal(rows.tone, "error")
   assert.equal(rows.clickable, false, "there is nothing to click")
   assert.equal(rows.actionBelow, false, "no action, so no action row")
+  assert.equal(rows.resetAction, undefined, "the menu already offers the reset here")
   assert.ok(rows.hint?.includes("KEY"), "hint names the missing key")
   assert.equal(rows.action, rows.hint, "the desktop still reads the fix copy")
   assert.equal(rows.lines.length, 3)
@@ -170,9 +184,12 @@ test("the desktop keeps the verbose copy and the full key hint", () => {
   assert.ok(rows.lines[0]?.includes(STATUS.today), "verbose usage string is preserved")
   assert.equal(rows.title, `${FULL_NAME} · 已启用`, "wide surfaces keep the full name")
   assert.equal(rows.glyph, true)
-  assert.equal(rows.actionBelow, false, "wide surfaces keep the action inline")
+  assert.equal(rows.actionBelow, false, "wide surfaces keep the actions inline")
+  assert.equal(rows.action, "[停用]")
+  assert.equal(rows.resetAction, "[重置]", "the reset is fitted beside the action")
   const missingKey = rowsAt({ ...STATUS, hasKey: false }, Number.POSITIVE_INFINITY)
   assert.ok(missingKey.hint?.includes("DEEPSEEK_API_KEY"), "wide surfaces name the env var")
+  assert.equal(missingKey.resetAction, undefined, "the hint state has no reset")
 })
 
 test("an error string replaces the body and reports the error tone", () => {
@@ -226,28 +243,38 @@ test("the headline names the plugin with the user's wording", () => {
   assert.equal(titleColumns(missingKey), SIDEBAR_COLUMNS, "name and state fill 40 columns")
 })
 
-test("the action leaves the title row before the wording is shortened", () => {
-  // The full name plus the action needs 39 columns; below that the action gets
+test("the action pair leaves the title row before the wording is shortened", () => {
+  // The full name plus both actions needs 46 columns; below that the pair gets
   // its own row rather than costing the user the wording they asked for.
-  const inline = rowsAt(STATUS, 39)
+  const inline = rowsAt(STATUS, 46)
   assert.equal(inline.actionBelow, false)
   assert.equal(inline.title, `${FULL_NAME} · 已启用`)
   assert.equal(inline.glyph, true)
-  assert.equal(headerColumns(inline), 39)
+  assert.equal(inline.resetAction, "[重置]")
+  assert.equal(headerColumns(inline), 46)
 
-  for (const width of [34, 32]) {
+  // The glyph goes before the pair leaves the row.
+  for (const width of [45, 44]) {
     const rows = rowsAt(STATUS, width)
-    assert.equal(rows.actionBelow, true, `action below at ${width}`)
+    assert.equal(rows.actionBelow, false, `actions stay inline at ${width}`)
+    assert.equal(rows.title, `${FULL_NAME} · 已启用`, `full title at ${width}`)
+    assert.equal(rows.glyph, false, `glyph dropped at ${width}`)
+    assert.ok(headerColumns(rows) <= width, `header fits at ${width}`)
+  }
+
+  for (const width of [43, 34, 32]) {
+    const rows = rowsAt(STATUS, width)
+    assert.equal(rows.actionBelow, true, `pair below at ${width}`)
     assert.equal(rows.title, `${FULL_NAME} · 已启用`, `full title at ${width}`)
     assert.equal(rows.glyph, true, `glyph survives at ${width}`)
     assert.ok(titleColumns(rows) <= width, `title row fits at ${width}`)
-    assert.ok(textColumns(rows.action) <= width, `action row fits at ${width}`)
+    assert.ok(actionsColumns(rows) <= width, `action row fits at ${width}`)
   }
 
   // 31 and 30 cannot hold the glyph as well: the glyph goes, the wording stays.
   for (const width of [31, 30]) {
     const rows = rowsAt(STATUS, width)
-    assert.equal(rows.actionBelow, true, `action below at ${width}`)
+    assert.equal(rows.actionBelow, true, `pair below at ${width}`)
     assert.equal(rows.title, `${FULL_NAME} · 已启用`, `full title at ${width}`)
     assert.equal(rows.glyph, false, `glyph dropped at ${width}`)
     assert.ok(titleColumns(rows) <= width, `title row fits at ${width}`)
@@ -260,52 +287,50 @@ test("the action leaves the title row before the wording is shortened", () => {
 test("the short name is preferred over dropping the product entirely", () => {
   const at28 = rowsAt(STATUS, 28)
   assert.equal(at28.title, `${SHORT_NAME} · 已启用`)
-  assert.equal(at28.actionBelow, false, "the short title shares the row again")
+  assert.equal(at28.actionBelow, true, "the pair takes its own row")
   assert.equal(at28.glyph, true)
-  assert.equal(headerColumns(at28), 26)
+  assert.equal(actionsColumns(at28), 13)
 
-  const at26 = rowsAt(STATUS, 26)
-  assert.equal(at26.title, `${SHORT_NAME} · 已启用`)
-  assert.equal(at26.actionBelow, false)
-  assert.equal(headerColumns(at26), 26, "the row is exactly the width")
+  const at22 = rowsAt(STATUS, 22)
+  assert.equal(at22.title, `${SHORT_NAME} · 已启用`)
+  assert.equal(at22.glyph, true)
+  assert.equal(at22.actionBelow, true)
+  assert.equal(titleColumns(at22), 19, "the title keeps its glyph above the pair row")
 
-  const at24 = rowsAt(STATUS, 24)
-  assert.equal(at24.title, `${SHORT_NAME} · 已启用`)
-  assert.equal(at24.glyph, false, "the glyph goes before the name does")
-  assert.equal(headerColumns(at24), 24)
-
-  const at23 = rowsAt(STATUS, 23)
-  assert.equal(at23.title, `${SHORT_NAME} · 已启用`)
-  assert.equal(at23.actionBelow, true, "below 24 the action needs its own row again")
-  assert.equal(at23.glyph, true)
-  assert.equal(titleColumns(at23), 19)
+  // At 17 the glyph no longer fits beside the short name, so it goes first.
+  const at17 = rowsAt(STATUS, 17)
+  assert.equal(at17.title, `${SHORT_NAME} · 已启用`)
+  assert.equal(at17.glyph, false, "glyph dropped at 17")
+  assert.equal(at17.actionBelow, true)
+  assert.equal(titleColumns(at17), 17, "the name is the last wording to go")
 })
 
 test("the wordy state shrinks to the short state before the name is lost", () => {
   const rows = rowsAt({ ...STATUS, patched: false }, 30)
   assert.equal(rows.title, `${SHORT_NAME} · 未接管`)
-  assert.equal(rows.actionBelow, false)
+  assert.equal(rows.actionBelow, true)
   assert.equal(rows.glyph, true)
-  assert.equal(headerColumns(rows), 26)
+  assert.equal(titleColumns(rows), 19)
 
   // Wide enough for the wordy state, the name keeps it.
   const wide = rowsAt({ ...STATUS, patched: false }, SIDEBAR_COLUMNS)
   assert.equal(wide.title, `${SHORT_NAME} · 未接管内置 websearch`)
-  assert.equal(wide.actionBelow, false)
-  assert.equal(headerColumns(wide), SIDEBAR_COLUMNS, "the header uses the whole width")
+  assert.equal(wide.actionBelow, true, "the pair still needs its own row at 40")
+  assert.equal(wide.glyph, true)
+  assert.equal(titleColumns(wide), 33, "the wordy state uses the whole title row")
 })
 
 test("below the title ladder only the state is left", () => {
   const at16 = rowsAt(STATUS, 16)
   assert.equal(at16.title, "已启用")
   assert.equal(at16.glyph, true)
-  assert.equal(at16.actionBelow, false)
-  assert.equal(headerColumns(at16), 15)
+  assert.equal(at16.actionBelow, true, "the pair is too wide to share 16 columns")
+  assert.equal(titleColumns(at16), 8)
 
   const at12 = rowsAt(STATUS, 12)
   assert.equal(at12.title, "已启用")
   assert.equal(at12.glyph, true)
-  assert.equal(at12.actionBelow, true, "the action keeps its row")
+  assert.equal(at12.actionBelow, true, "the pair keeps its row")
   assert.equal(titleColumns(at12), 8)
 
   const at8 = rowsAt(STATUS, 8)
@@ -318,6 +343,55 @@ test("below the title ladder only the state is left", () => {
   assert.equal(at5.actionBelow, true)
   assert.ok(at5.title.endsWith("…"), "the last resort is a clipped state")
   assertRowsFit(at5, 5)
+})
+
+test("every state that can be clicked offers the reset beside its action", () => {
+  const clickable = [
+    rowsAt(STATUS, 40),
+    rowsAt({ ...STATUS, mode: "native", source: "config", patched: false }, 40),
+    rowsAt({ ...STATUS, patched: false }, 40),
+    rowsAt(undefined, 40),
+    rowsAt(undefined, 40, "RPC 不可用"),
+  ]
+  for (const rows of clickable) {
+    assert.equal(rows.clickable, true)
+    assert.equal(rows.resetAction, "[重置]", "the reset label sits beside the action")
+  }
+  const missing = rowsAt({ ...STATUS, hasKey: false }, 40)
+  assert.equal(missing.clickable, false)
+  assert.equal(missing.resetAction, undefined, "no action row, so no reset either")
+})
+
+test("the reset keeps its hit area at every width the card can be drawn", () => {
+  // Below the pair's natural width the two labels share the row; the primary
+  // gives up columns first, the reset keeps a bracket of its own down to the
+  // card floor. Every language is measured on its own wording.
+  for (const language of ["en", "ja", "zh-CN"] as const) {
+    for (let width = 8; width <= 50; width += 1) {
+      const rows = rowsAt(STATUS, width, undefined, language)
+      const reset = rows.resetAction
+      assert.ok(reset !== undefined && reset.length > 0, `${language}: reset at ${width}`)
+      assert.ok(
+        textColumns(rows.action) + RESET_GAP + textColumns(reset) <= width,
+        `${language}: both actions fit one row at ${width}: ${rows.action} ${reset}`,
+      )
+      assertRowsFit(rows, width)
+    }
+  }
+})
+
+test("the pair keeps the state on a card whose body is already full", () => {
+  // The balance row spends the fifth row, so the pair cannot move below: the
+  // title shrinks and the two actions are fitted into what is left. The title
+  // still keeps at least one column, so the state never vanishes entirely.
+  for (let width = BALANCE_COLUMNS; width <= 60; width += 1) {
+    const rows = rowsAt({ ...STATUS, balance: BALANCE }, width)
+    assert.equal(rows.actionBelow, false, `pair stays inline at ${width}`)
+    assert.equal(rows.lines.length, 4, `balance shown at ${width}`)
+    assert.ok(rows.title.length > 0, `the state keeps a mark at ${width}`)
+    assert.ok((rows.resetAction?.length ?? 0) > 0, `the reset survives at ${width}`)
+    assertRowsFit(rows, width)
+  }
 })
 
 // The acceptance table: each width renders the first wording that fits. The

@@ -9,7 +9,14 @@ import { Plugin } from "@opencode/plugin/tui"
 import { createElement, insert, setProp, type JSX } from "@opentui/solid"
 import type { Renderable } from "@opentui/core"
 import { createSignal } from "solid-js"
-import { DeepSeekRpc, readModeResult, readStatus, type Language, type SearchStatus } from "../rpc.ts"
+import {
+  DeepSeekRpc,
+  readModeResult,
+  readResetResult,
+  readStatus,
+  type Language,
+  type SearchStatus,
+} from "../rpc.ts"
 import { t } from "../i18n/index.ts"
 import { sidebarCard } from "./card.ts"
 
@@ -69,6 +76,42 @@ export default Plugin.define({
       }
     }
 
+    // Second-level picker for the reset entry. Picking a period in a menu is
+    // already an explicit confirmation, so it clears immediately with no extra
+    // prompt.
+    async function resetStats() {
+      const period = await ctx.ui.dialog.select<"today" | "month" | "total">({
+        title: t(language(), "dialog.reset"),
+        options: [
+          {
+            title: t(language(), "dialog.resetScope", { scope: t(language(), "usage.label.today") }),
+            value: "today",
+          },
+          {
+            title: t(language(), "dialog.resetScope", { scope: t(language(), "usage.label.month") }),
+            value: "month",
+          },
+          {
+            title: t(language(), "dialog.resetScope", { scope: t(language(), "usage.label.total") }),
+            value: "total",
+          },
+        ],
+      })
+      // Esc / cancel: no period chosen, so nothing is cleared.
+      if (period === undefined) return
+      try {
+        const result = readResetResult(await rpc.resetUsage({ period }))
+        if (!result) ctx.ui.toast.show({ message: t(language(), "toast.resetMalformed"), variant: "error" })
+        else if (!result.ok) ctx.ui.toast.show({ message: result.message, variant: "error" })
+        else ctx.ui.toast.show({ message: result.message })
+      } catch (e) {
+        ctx.ui.toast.show({ message: describeError(e), variant: "error" })
+      } finally {
+        // Same double safety as applyMode: `changed` and the timer also refresh.
+        await refresh()
+      }
+    }
+
     // The card labels the action it can really perform: switching the takeover
     // when a status is known, retrying the read when it is not. A retry is a user
     // action, so it refreshes the cached balance snapshot as well.
@@ -82,14 +125,15 @@ export default Plugin.define({
     }
 
     // Mouse row on the card is the primary switch; this menu is the fallback
-    // entry point that always works (keymap command + `/deepseek` slash).
+    // entry point that always works (keymap command + `/deepseek-search` slash).
     async function openMenu() {
-      const choice = await ctx.ui.dialog.select<"deepseek" | "native" | "refresh">({
+      const choice = await ctx.ui.dialog.select<"deepseek" | "native" | "refresh" | "reset">({
         title: t(language(), "dialog.title"),
         options: [
           { title: t(language(), "dialog.enable"), value: "deepseek", description: t(language(), "dialog.enableDesc") },
           { title: t(language(), "dialog.disable"), value: "native", description: t(language(), "dialog.disableDesc") },
           { title: t(language(), "dialog.refresh"), value: "refresh", description: t(language(), "dialog.refreshDesc") },
+          { title: t(language(), "dialog.reset"), value: "reset", description: t(language(), "dialog.resetDesc") },
         ],
         current: status()?.mode,
       })
@@ -97,6 +141,7 @@ export default Plugin.define({
       // The dialog's refresh is an explicit "show me now", so it bypasses the
       // server's balance cache; enabling/disabling refreshes through applyMode.
       if (choice === "refresh") await refresh(true)
+      else if (choice === "reset") await resetStats()
       else await applyMode(choice)
     }
 
@@ -124,6 +169,7 @@ export default Plugin.define({
             language: language(),
             theme: ctx.theme,
             onToggle: toggle,
+            onReset: () => void resetStats(),
             maxColumns: width(),
           }),
         )
@@ -134,11 +180,17 @@ export default Plugin.define({
     })
 
     ctx.keymap.layer(() => ({
+      // `mode: "global"` is the documented shape for slash/palette commands: a
+      // layer without a mode is bound to the "base" input mode, and the slash
+      // popup and the palette each switch to their own mode, excluding base
+      // commands from exactly those lists.
+      mode: "global",
       commands: [
         {
           id: "deepseek-search.toggle",
           title: t(language(), "command.toggle"),
-          slash: { name: "deepseek" },
+          slash: { name: "deepseek-search" },
+          palette: true,
           run: () => void openMenu(),
         },
       ],

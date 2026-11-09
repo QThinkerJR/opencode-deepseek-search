@@ -1,10 +1,10 @@
 // The `sidebar.content` card: no frame of its own (the host sidebar already has
-// one), one column, full width, and only the action label is interactive.
+// one), one column, full width, and only the action labels are interactive.
 import type { JSX } from "@opentui/solid"
 import type { ResolvedTheme } from "@opencode/theme/tui"
 import { createElement, insert, setProp } from "@opentui/solid"
 import type { Language, SearchStatus } from "../rpc.ts"
-import { DEFAULT_COLUMNS, sidebarRows } from "../status-view.ts"
+import { ACTION_GAP, DEFAULT_COLUMNS, sidebarRows } from "../status-view.ts"
 import type { SidebarRows } from "../status-view.ts"
 
 /** A measured width under this cannot show even the usage label; treat it as unmeasured. */
@@ -114,6 +114,8 @@ export function sidebarCard(input: {
   readonly language: Language
   readonly theme: ResolvedTheme
   readonly onToggle: () => void
+  /** Opens the period picker; the pick itself is the confirmation. */
+  readonly onReset: () => void
   /**
    * Columns the sidebar really gives the card, measured by the host. Optional
    * so the slot still builds before that measurement exists; the fallback in
@@ -140,12 +142,16 @@ export function sidebarCard(input: {
     event.preventDefault()
     input.onToggle()
   }
+  const onReset = (event: { preventDefault(): void }) => {
+    event.preventDefault()
+    input.onReset()
+  }
 
-  // The title row is a flex row so the action sits at the card's right edge
+  // The title row is a flex row so the actions sit at the card's right edge
   // instead of trailing the title. `space-between` is what guarantees that: the
-  // title grows into the gap, and if the host ever ignores `flexGrow` the action
-  // is still pushed to the far edge. The title is measured by the view model and
-  // never wraps; the action keeps its own width and owns the only click handler,
+  // title grows into the gap, and if the host ever ignores `flexGrow` the
+  // actions are still pushed to the far edge. The title is measured by the view
+  // model and never wraps; each action keeps its own width and its own handler,
   // so a click can never toggle twice.
   //
   // The state word carries the tone color, so a narrow sidebar that has to drop
@@ -171,36 +177,45 @@ export function sidebarCard(input: {
     { selectable: false, wrapMode: "none", flexGrow: 1, flexShrink: 1 },
     titleSpans,
   )
+  // One interactive label: its own hit area, its own handler. The brackets are
+  // part of the text the view model fitted, so the model's width is the drawn
+  // width.
+  const button = (label: string, onMouseUp: (event: { preventDefault(): void }) => void): Node =>
+    element(
+      "text",
+      { selectable: false, wrapMode: "none", flexShrink: 0, onMouseUp },
+      [element("span", { style: { fg: theme.text.muted } }, [label])],
+    )
+  const buttons: Node[] = []
+  if (rows.clickable && rows.action.length > 0) buttons.push(button(rows.action, onAction))
+  const resetLabel = rows.resetAction
+  if (rows.clickable && resetLabel !== undefined && resetLabel.length > 0) {
+    const reset = button(resetLabel, onReset)
+    // The gap lives outside both hit areas, so a click between the buttons hits
+    // neither; it costs the same column the view model fitted.
+    setProp(reset, "marginLeft", ACTION_GAP)
+    buttons.push(reset)
+  }
+  const actions =
+    buttons.length === 0 ? undefined : element("box", { flexDirection: "row", flexShrink: 0 }, buttons)
   // A state without an action (a missing key) keeps the title row to itself;
   // its fix copy is rendered as the hint row instead.
-  const action =
-    rows.clickable && rows.action.length > 0
-      ? element(
-          "text",
-          {
-            selectable: false,
-            wrapMode: "none",
-            flexShrink: 0,
-            onMouseUp: onAction,
-          },
-          [element("span", { style: { fg: theme.text.muted } }, [rows.action])],
-        )
-      : undefined
-  // The model decides whether the action can share the title row. When it
-  // cannot, the action gets a row of its own but keeps the same right edge: the
-  // title is never shortened just to squeeze the action in beside it.
+  //
+  // The model decides whether the pair can share the title row. When it cannot,
+  // the pair gets a row of its own but keeps the same right edge: the title is
+  // never shortened just to squeeze the actions in beside it.
   const titleRow = element(
     "box",
     { flexDirection: "row", justifyContent: "space-between", flexShrink: 0, width: "100%" },
-    action === undefined || rows.actionBelow ? [title] : [title, action],
+    actions === undefined || rows.actionBelow ? [title] : [title, actions],
   )
   const actionRow =
-    action === undefined || !rows.actionBelow
+    actions === undefined || !rows.actionBelow
       ? undefined
       : element(
           "box",
           { flexDirection: "row", justifyContent: "flex-end", flexShrink: 0, width: "100%" },
-          [action],
+          [actions],
         )
 
   // The model already composed every row to fit the sidebar, so each body row is

@@ -32,14 +32,23 @@ export interface SidebarRows {
    */
   readonly action: string
   /**
-   * Whether the action must take a row of its own under the title. True only
-   * when the title row cannot hold it: shortening the title is the worse trade,
-   * because the full wording is what the user asked for.
+   * Whether the action and the reset must take a row of their own under the
+   * title. True only when the title row cannot hold the pair: shortening the
+   * title is the worse trade, because the full wording is what the user asked
+   * for.
    */
   readonly actionBelow: boolean
+  /**
+   * The second clickable label, brackets included, e.g. `[重置]`. It sits right
+   * beside the primary action and shares its row, so clearing the ledger never
+   * needs the menu. Undefined only where `action` is not a real action either
+   * (the missing-key hint): a state whose click can change something always
+   * offers both.
+   */
+  readonly resetAction: string | undefined
   /** Non-interactive fix row under the title; only states without an action have one. */
   readonly hint: string | undefined
-  /** Whether a click on `action` really performs it (some states have no action). */
+  /** Whether clicks on `action` and `resetAction` really perform them (some states have none). */
   readonly clickable: boolean
   /**
    * Body rows: the three usage rows (or the single collapsed usage row when
@@ -59,8 +68,11 @@ const NAME = "DeepSeek search/fetch"
 const SHORT_NAME = "DeepSeek"
 // The card renders a glyph and a space before the title.
 const TITLE_GLYPH_COLUMNS = 2
-// Minimum space between the title and the action so they never touch.
+// Minimum space between the title and the action pair so they never touch.
 const TITLE_ACTION_GAP = 1
+// Space between the two actions when they share a row; the model and the card
+// both use it, so the drawn width matches the fitted width exactly.
+export const ACTION_GAP = 1
 // One card row of the narrowest surface, host padding already subtracted. Also
 // the fallback budget before the host has reported a measured width.
 export const DEFAULT_COLUMNS = 24
@@ -304,24 +316,59 @@ function fitAction(verb: string, maxColumns: number): string {
   return inner >= 1 ? `[${clip(verb, inner)}]` : clip(label, maxColumns)
 }
 
+interface ActionPair {
+  readonly action: string
+  readonly resetAction: string
+  /** Columns both labels occupy side by side, the gap between them included. */
+  readonly columns: number
+}
+
+/**
+ * The primary action and the reset as one row unit, fitted before the title
+ * asks for its columns: that is what keeps the reset from ever being squeezed
+ * out on its own. Both labels keep their wording while the pair fits; below
+ * that the row is split into two bracketed hit areas, primary first because it
+ * stays the everyday click. At four columns or fewer the reset has to
+ * disappear, and a card that narrow can no longer show a state word either.
+ */
+function fitActions(primary: string, reset: string, maxColumns: number): ActionPair {
+  const primaryLabel = `[${primary}]`
+  const resetLabel = `[${reset}]`
+  const pair = (action: string, resetAction: string): ActionPair => ({
+    action,
+    resetAction,
+    columns: textColumns(action) + (resetAction === "" ? 0 : ACTION_GAP + textColumns(resetAction)),
+  })
+  if (maxColumns === Number.POSITIVE_INFINITY) return pair(primaryLabel, resetLabel)
+  if (textColumns(primaryLabel) + ACTION_GAP + textColumns(resetLabel) <= maxColumns) {
+    return pair(primaryLabel, resetLabel)
+  }
+  // Both halves keep a bracket floor, so each stays a target; the primary takes
+  // the larger half when the split leaves one.
+  const fair = Math.max(3, maxColumns - ACTION_GAP - 3)
+  const action = fitAction(primary, Math.min(maxColumns, fair))
+  const remaining = maxColumns - textColumns(action) - ACTION_GAP
+  return pair(action, remaining >= 1 ? fitAction(reset, remaining) : "")
+}
+
 interface TitleFit {
   readonly title: string
   readonly glyph: boolean
-  /** The action takes its own row, right-aligned, instead of sharing this one. */
+  /** The pair takes its own row, right-aligned, instead of sharing this one. */
   readonly actionBelow: boolean
 }
 
 /**
- * The headline and where the action goes. The wording is the user's, so it is
- * only shortened once no placement can hold it: first the title and the action
- * share a row (the preferred layout), then the action moves to a row of its own
- * and the title keeps the full width, and only then do the product name and the
- * wordy state shrink. Within one wording the glyph is the first thing to go,
- * because it costs two columns and the state word is right beside it.
+ * The headline and where the action pair goes. The wording is the user's, so
+ * it is only shortened once no placement can hold it: first the title and the
+ * pair share a row (the preferred layout), then the pair moves to a row of its
+ * own and the title keeps the full width, and only then do the product name
+ * and the wordy state shrink. Within one wording the glyph is the first thing
+ * to go, because it costs two columns and the state word is right beside it.
  *
  * `allowActionBelow` is false on a card whose body is already full: giving the
- * action its own row would push the card past its height budget, so the title
- * shrinks instead — the action row always wins, because it is the only control.
+ * pair its own row would push the card past its height budget, so the title
+ * shrinks instead — the actions always win, because they are the only controls.
  */
 function fitTitle(
   state: string,
@@ -374,23 +421,40 @@ function fitHint(maxColumns: number, language: Language): string {
 
 interface ActionRows extends TitleFit {
   readonly action: string
+  readonly resetAction: string
 }
 
-/** Fit the action first: the title can only use the columns it leaves over. */
+/**
+ * Fit the pair first: the title can only use the columns it leaves over. The
+ * pair can only eat the whole row when the body has spent the second header
+ * row; even then the title keeps one column, because a card that opens with two
+ * buttons no longer says whether the takeover is on.
+ */
 function actionRows(
   state: string,
   shortState: string,
-  verb: string,
+  primary: string,
+  reset: string,
   maxColumns: number,
   allowActionBelow = true,
 ): ActionRows {
-  const action = fitAction(verb, maxColumns)
-  return { ...fitTitle(state, shortState, maxColumns, textColumns(action), allowActionBelow), action }
+  const pair = fitActions(primary, reset, maxColumns)
+  const fit = fitTitle(state, shortState, maxColumns, pair.columns, allowActionBelow)
+  if (fit.actionBelow || fit.title !== "") return { ...fit, action: pair.action, resetAction: pair.resetAction }
+  const trimmed = fitActions(primary, reset, maxColumns - TITLE_ACTION_GAP - 1)
+  return {
+    ...fitTitle(state, shortState, maxColumns, trimmed.columns, allowActionBelow),
+    action: trimmed.action,
+    resetAction: trimmed.resetAction,
+  }
 }
 
 export function sidebarRows(input: SidebarInput): SidebarRows {
   const { status, error, language } = input
   const maxColumns = input.maxColumns ?? DEFAULT_COLUMNS
+  // Every state that offers a click offers both actions; only the missing-key
+  // state, where no click can help, leaves the reset out.
+  const reset = t(language, "action.reset")
   const usage = status === undefined ? [] : usageLines(status, maxColumns, language)
   // Only the two states that really point at the account show it: an enabled
   // takeover or an explicit native mode. A state where nothing is taken over, a
@@ -404,7 +468,7 @@ export function sidebarRows(input: SidebarInput): SidebarRows {
   // The balance row closes the body: the three usage rows read as the receipt
   // (what this machine spent) and the account truth lands under them (what is
   // left to spend). It still costs one body row, so the header must keep the
-  // action inline to stay within five rows.
+  // action pair inline to stay within five rows.
   const lines = balance === undefined ? usage : [...usage, balance]
   const allowActionBelow = balance === undefined
 
@@ -414,14 +478,14 @@ export function sidebarRows(input: SidebarInput): SidebarRows {
     const retry = t(language, "action.retry")
     return error === undefined || error.trim() === ""
       ? {
-          ...actionRows(t(language, "state.loading"), t(language, "state.loadingShort"), retry, maxColumns),
+          ...actionRows(t(language, "state.loading"), t(language, "state.loadingShort"), retry, reset, maxColumns),
           hint: undefined,
           clickable: true,
           lines,
           tone: "idle",
         }
       : {
-          ...actionRows(t(language, "state.failed"), t(language, "state.failedShort"), retry, maxColumns),
+          ...actionRows(t(language, "state.failed"), t(language, "state.failedShort"), retry, reset, maxColumns),
           hint: undefined,
           clickable: true,
           lines: [shortMessage(error, maxColumns, language)],
@@ -435,6 +499,7 @@ export function sidebarRows(input: SidebarInput): SidebarRows {
         t(language, "state.enabled"),
         t(language, "state.enabledShort"),
         t(language, "action.disable"),
+        reset,
         maxColumns,
         allowActionBelow,
       ),
@@ -452,6 +517,7 @@ export function sidebarRows(input: SidebarInput): SidebarRows {
         t(language, "state.unpatched"),
         t(language, "state.unpatchedShort"),
         t(language, "action.release"),
+        reset,
         maxColumns,
         allowActionBelow,
       ),
@@ -467,6 +533,7 @@ export function sidebarRows(input: SidebarInput): SidebarRows {
         t(language, "state.disabled"),
         t(language, "state.disabledShort"),
         t(language, "action.enable"),
+        reset,
         maxColumns,
         allowActionBelow,
       ),
@@ -483,6 +550,7 @@ export function sidebarRows(input: SidebarInput): SidebarRows {
   return {
     ...fitTitle(t(language, "state.missingKey"), t(language, "state.missingKeyShort"), maxColumns, undefined),
     action: hint,
+    resetAction: undefined,
     hint,
     clickable: false,
     lines,
