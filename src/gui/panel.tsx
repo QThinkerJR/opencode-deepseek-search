@@ -1,10 +1,10 @@
 // The desktop side-panel tab: the same states and copy as the TUI card
 // (status-view.ts), composed for a resizable panel instead of a terminal column.
 import type { JSX } from "solid-js"
-import { For, Show, createMemo, onCleanup, onMount } from "solid-js"
+import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js"
 import { usePlugin } from "@opencode/plugin/gui"
 import { t, type Key } from "../i18n/index.ts"
-import type { BalanceStatus, Language, SearchStatus } from "../rpc.ts"
+import type { BalanceStatus, Language, ResetPeriod, SearchStatus } from "../rpc.ts"
 import { CURRENCY_SYMBOL, sidebarRows, type SidebarRows } from "../status-view.ts"
 
 export interface DeepSeekPanelProps {
@@ -18,6 +18,11 @@ export interface DeepSeekPanelProps {
    * automatic path keeps sending `{}` and never bypasses the server TTL.
    */
   readonly onRefresh: (force?: boolean) => void
+  /**
+   * Asked only after the host's own danger dialog returned `true`; the caller
+   * owns the RPC call, its toast and the fallback refresh.
+   */
+  readonly onReset: (period: ResetPeriod) => void
 }
 
 type Tone = SidebarRows["tone"]
@@ -40,6 +45,28 @@ const LABEL_KEY: Readonly<Record<Tone, Key>> = {
 }
 
 const ICON = { on: "arrow-undo-down", off: "globe", warn: "arrow-undo-down", error: "refresh", idle: "refresh" } as const
+
+/**
+ * The period buttons carry the usage rows' localized scope labels, not full
+ * "clear {scope}" phrases: the trigger and the danger dialog name the action,
+ * and three complete phrases plus a cancel button cannot stay on one line in a
+ * narrow panel in every language.
+ */
+const SCOPE_KEY: Readonly<Record<ResetPeriod, Key>> = {
+  today: "usage.label.today",
+  month: "usage.label.month",
+  total: "usage.label.total",
+}
+
+const RESET_PERIODS: readonly ResetPeriod[] = ["today", "month", "total"]
+
+/**
+ * The takeover switch sets the row's emphasis, and the reset trigger copies it
+ * so the row reads as one action pair instead of a primary and a leftover.
+ */
+function actionVariant(tone: Tone): "contrast" | "neutral" {
+  return tone === "off" || tone === "error" ? "contrast" : "neutral"
+}
 
 /** The product name is chrome; the state after ` · ` is the message. */
 function headline(title: string, accent: string): JSX.Element {
@@ -107,6 +134,26 @@ export function DeepSeekPanel(props: DeepSeekPanelProps): JSX.Element {
     if (account === undefined || (rows().tone !== "on" && rows().tone !== "off")) return undefined
     return account
   })
+
+  // Reset is destructive but secondary: the row of periods stays collapsed, and
+  // only the host's danger dialog, with its focus starting on Cancel, executes.
+  const [resetOpen, setResetOpen] = createSignal(false)
+
+  async function confirmReset(period: ResetPeriod): Promise<void> {
+    try {
+      const confirmed = await ctx.dialogs.confirm({
+        title: t(language(), "panel.resetTitle", { scope: t(language(), SCOPE_KEY[period]) }),
+        description: t(language(), "panel.resetDesc"),
+        confirm: t(language(), "panel.resetConfirm"),
+        cancel: t(language(), "panel.resetCancel"),
+        danger: true,
+      })
+      if (confirmed) props.onReset(period)
+    } finally {
+      // Every outcome dismisses the inline row, a cancelled dialog included.
+      setResetOpen(false)
+    }
+  }
 
   // Cross-half `changed` delivery is the one runtime behaviour this repo cannot
   // verify, so the panel rereads on its own timer while it is mounted — the same
@@ -213,11 +260,45 @@ export function DeepSeekPanel(props: DeepSeekPanelProps): JSX.Element {
       <Show when={!rows().clickable}>
         <p style={{ margin: "16px 0 0", "font-size": "12px", "line-height": 1.6, opacity: 0.68, "overflow-wrap": "anywhere" }}>{help(rows().action, mono())}</p>
       </Show>
-      <Show when={rows().clickable && rows().tone !== "idle"}>
-        <div style={{ "margin-top": "18px" }}>
-          <ctx.ui.Button variant={rows().tone === "off" || rows().tone === "error" ? "contrast" : "neutral"} icon={ICON[rows().tone]} disabled={props.busy} busy={props.busy} onClick={props.onToggle}>
-            {t(language(), LABEL_KEY[rows().tone])}
+      {/* One row, always mounted: the switch and the reset trigger sit together,
+          and a state without a switch (a missing key) still keeps the reset
+          entry on its own. The row never wraps: the switch label is the only
+          part that gives way, so the reset label stays whole. */}
+      <div style={{ display: "flex", "align-items": "center", gap: "8px", "margin-top": "18px" }}>
+        <Show when={rows().clickable && rows().tone !== "idle"}>
+          <ctx.ui.Button class="min-w-0" variant={actionVariant(rows().tone)} disabled={props.busy} busy={props.busy} onClick={props.onToggle}>
+            <span style={{ display: "flex", "align-items": "center", gap: "6px", "min-width": 0 }}>
+              <Show when={!props.busy}>
+                <ctx.ui.Icon name={ICON[rows().tone]} class="shrink-0" />
+              </Show>
+              <span class="min-w-0 truncate">{t(language(), LABEL_KEY[rows().tone])}</span>
+            </span>
           </ctx.ui.Button>
+        </Show>
+        <Show when={rows().tone !== "idle"}>
+          <ctx.ui.Button class="shrink-0" variant={actionVariant(rows().tone)} icon="trash" disabled={props.busy} busy={props.busy} onClick={() => setResetOpen((open) => !open)}>
+            <span class="whitespace-nowrap">{t(language(), "panel.reset")}</span>
+          </ctx.ui.Button>
+        </Show>
+      </div>
+      <Show when={resetOpen() && rows().tone !== "idle"}>
+        {/* One line at every width: the three scopes share the free space, and
+            the cancel stays a compact icon so it never crowds them out. */}
+        <div
+          role="group"
+          aria-label={t(language(), "panel.reset")}
+          style={{ display: "flex", "flex-wrap": "nowrap", "align-items": "center", gap: "6px", "margin-top": "8px" }}
+        >
+          <For each={RESET_PERIODS}>
+            {(period) => (
+              <ctx.ui.Button class="min-w-0 flex-1" variant="neutral" size="small" disabled={props.busy} onClick={() => void confirmReset(period)}>
+                <span class="min-w-0 truncate">{t(language(), SCOPE_KEY[period])}</span>
+              </ctx.ui.Button>
+            )}
+          </For>
+          <ctx.ui.Tooltip value={t(language(), "panel.resetCancel")} placement="top">
+            <ctx.ui.IconButton class="shrink-0" icon="close" label={t(language(), "panel.resetCancel")} size="small" onClick={() => setResetOpen(false)} />
+          </ctx.ui.Tooltip>
         </div>
       </Show>
     </div>

@@ -15,7 +15,7 @@ import {
 } from "@opencode/plugin/gui"
 import { createSignal } from "solid-js"
 import { t } from "../i18n/index.ts"
-import { DeepSeekRpc, readModeResult, readStatus, type SearchStatus } from "../rpc.ts"
+import { DeepSeekRpc, readModeResult, readResetResult, readStatus, type ResetPeriod, type SearchStatus } from "../rpc.ts"
 import { DeepSeekPanel } from "./panel.tsx"
 
 // `Panel.list` must return the same tab object while it is unchanged: a new
@@ -73,6 +73,23 @@ export default Plugin.define({
       }
     }
 
+    // Mirrors `applyMode`: same busy gate, defensive result read and fallback
+    // refresh, so a lost `changed` event still updates the panel.
+    async function resetUsage(period: ResetPeriod) {
+      setBusy(true)
+      try {
+        const result = readResetResult(await rpc.resetUsage({ period }))
+        if (!result) ctx.toast.show({ title: "DeepSeek", description: t(language(), "toast.resetMalformed"), variant: "error" })
+        else if (!result.ok) ctx.toast.show({ title: "DeepSeek", description: result.message, variant: "error" })
+        else ctx.toast.show({ title: "DeepSeek", description: result.message })
+      } catch (e) {
+        ctx.toast.show({ title: "DeepSeek", description: describeError(e), variant: "error" })
+      } finally {
+        await refresh()
+        setBusy(false)
+      }
+    }
+
     // Mirrors the TUI card: no status or a stale error rereads (a retry is a
     // user action, so it also re-probes the balance), otherwise switch. A
     // missing key still allows releasing the takeover (the shared model hides
@@ -98,6 +115,7 @@ export default Plugin.define({
           busy={busy()}
           onToggle={toggle}
           onRefresh={(force) => void refresh(force)}
+          onReset={(period) => void resetUsage(period)}
         />
       ),
     })
