@@ -3,6 +3,28 @@
 All notable changes to this package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-11-09
+
+### Added
+
+- **Reset usage stats by period**: `deepseek_usage` gained a `resetPeriod` argument (`"today" | "month" | "total"`,
+  wins over `reset`), and both sidebars gained *Clear stats* entries — the TUI card's *Reset* action beside the switch
+  plus the `/deepseek-search` menu entry (the pick is the confirmation), and a desktop panel button with a native
+  destructive confirmation — backed by a new `resetUsage` RPC method that clears exactly the chosen period of the
+  local ledger. Resets initiated through the tool now emit the `changed` event too, so the sidebars reflect a cleared
+  ledger immediately instead of on their next poll.
+
+### Changed
+
+- The TUI slash command is renamed `/deepseek` → `/deepseek-search`, matching the plugin id, and its title now
+  mentions stats reset (`DeepSeek: search takeover and stats reset`).
+
+### Fixed
+
+- The TUI slash command was unreachable from slash completion and the command palette: its keymap layer declared no
+  `mode`, which binds it to the `base` input mode that the completion popup and the palette both switch away from,
+  and it never declared `palette: true`. The layer now uses `mode: "global"` and the command shows in the palette.
+
 ## [0.4.0] - 2026-11-06
 
 ### Added
