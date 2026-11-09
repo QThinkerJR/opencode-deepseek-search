@@ -9,6 +9,7 @@ import {
   formatUsage,
   formatYuan,
   parseLedger,
+  resetLedger,
   usageSummaryLines,
 } from "../src/usage.ts"
 
@@ -130,4 +131,45 @@ test("usageSummaryLines renders in English and Japanese", () => {
     total: "Search 0 · Fetch 1 · empty/failed 0 · ¥0.0050",
   })
   assert.equal(usageSummaryLines(ledger, "ja", DAY).today, "検索 0 · 取得 1 · 空/失敗 0 · ¥0.0050")
+})
+
+function multiDayLedger() {
+  const ledger = emptyLedger()
+  applyTally(ledger, "search", 5, "2026-10-15")
+  applyTally(ledger, "fetch", 5, "2026-11-01")
+  applyTally(ledger, "empty", 5, "2026-11-09")
+  return ledger
+}
+
+test("resetLedger(today) removes only the given day", () => {
+  const ledger = multiDayLedger()
+  resetLedger(ledger, "today", "2026-11-09")
+  assert.deepEqual(Object.keys(ledger.days).sort(), ["2026-10-15", "2026-11-01"])
+  assert.equal(ledger.v, 1)
+})
+
+test("resetLedger(month) removes the current month and keeps other months", () => {
+  const ledger = multiDayLedger()
+  resetLedger(ledger, "month", "2026-11-09")
+  assert.deepEqual(Object.keys(ledger.days), ["2026-10-15"])
+  assert.equal(ledger.v, 1)
+})
+
+test("resetLedger(total) clears every day", () => {
+  const ledger = multiDayLedger()
+  resetLedger(ledger, "total", "2026-11-09")
+  assert.deepEqual(ledger, { v: 1, days: {} })
+})
+
+test("resetLedger tolerates a missing day key and an empty ledger", () => {
+  const empty = emptyLedger()
+  resetLedger(empty, "today", "2026-11-09")
+  resetLedger(empty, "month", "2026-11-09")
+  resetLedger(empty, "total", "2026-11-09")
+  assert.deepEqual(empty, { v: 1, days: {} })
+
+  const ledger = emptyLedger()
+  applyTally(ledger, "search", 5, "2026-11-01")
+  resetLedger(ledger, "today", "2026-11-09")
+  assert.deepEqual(Object.keys(ledger.days), ["2026-11-01"])
 })

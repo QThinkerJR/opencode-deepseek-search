@@ -24,6 +24,7 @@ export const zh = {
   "action.enable": "启用",
   "action.release": "交还",
   "action.retry": "重试",
+  "action.reset": "重置",
 
   // ---------- 桌面面板 ----------
   "panel.tooltip.refresh": "刷新用量",
@@ -33,14 +34,20 @@ export const zh = {
   "panel.label.warn": "交还原生搜索",
   "panel.label.error": "重试",
   "panel.label.idle": "重试",
+  "panel.reset": "统计清零",
+  "panel.resetTitle": "清零{scope}统计?",
+  "panel.resetDesc": "仅本机本地统计,清零后不可恢复。",
+  "panel.resetConfirm": "清零",
+  "panel.resetCancel": "取消",
 
   // ---------- 宿主 chrome：命令、菜单、toast、对话框 ----------
   "command.open": "DeepSeek: 打开统计面板",
-  "command.toggle": "DeepSeek: 启用/停用搜索接管",
+  "command.toggle": "DeepSeek: 搜索接管与统计清零",
   "menu.description": "搜索用量与接管开关",
   "toast.openSessionFirst": "请先打开一个会话",
   "toast.statusMalformed": "状态数据格式不符",
   "toast.modeMalformed": "模式切换结果格式不符",
+  "toast.resetMalformed": "重置响应异常。",
   "dialog.title": "DeepSeek 搜索",
   "dialog.enable": "启用",
   "dialog.enableDesc": "接管内置 websearch",
@@ -48,6 +55,9 @@ export const zh = {
   "dialog.disableDesc": "把内置 websearch 交还宿主",
   "dialog.refresh": "刷新",
   "dialog.refreshDesc": "重新读取状态与统计",
+  "dialog.reset": "统计清零",
+  "dialog.resetDesc": "按周期清零本地使用统计",
+  "dialog.resetScope": "清零{scope}",
 
   // ---------- deepseek_mode 输出 ----------
   "mode.report": "当前搜索后端: {mode}（来源: {source}）{suffix}",
@@ -70,6 +80,8 @@ export const zh = {
   "progress.fetch": "DeepSeek Fetch 抓取中: {url}",
   "fetch.source": "来源: {url}",
   "usage.reset": "已清零本地统计。",
+  "reset.done": "已清零{scope}统计。",
+  "reset.invalid": "未知的重置周期:{raw}。",
 
   // ---------- deepseek_usage 报告 ----------
   "usage.report.title": "DeepSeek 用量（本地统计，按成功请求估算；当前模式 {mode}；单价 ¥{price}/1000 次）",

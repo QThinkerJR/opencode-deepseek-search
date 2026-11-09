@@ -28,7 +28,7 @@ import {
   type SearchResult,
 } from "./deepseek.ts"
 import { resolveLanguage, t } from "./i18n/index.ts"
-import { DeepSeekRpc, type BalanceRead, type ModeSwitchResult, type SearchStatus } from "./rpc.ts"
+import { DeepSeekRpc, type BalanceRead, type ModeSwitchResult, type ResetPeriod, type ResetResult, type SearchStatus } from "./rpc.ts"
 import {
   USAGE_KEY,
   applyTally,
@@ -38,6 +38,7 @@ import {
   formatUsage,
   formatYuan,
   parseLedger,
+  resetLedger,
   sumDays,
   usageSummaryLines,
   type Tally,
@@ -375,20 +376,37 @@ export default Plugin.define({
         description:
           "Report local DeepSeek Search/Fetch usage counts and estimated cost. " +
           "Use it when the user asks how many searches were made or how much they cost. " +
-          "Pass reset=true to clear the local ledger after reporting.",
+          "Pass reset=true to clear the local ledger after reporting, or resetPeriod " +
+          '("today" | "month" | "total") to clear only that period (wins over reset).',
         input: {
           type: "object",
           properties: {
             reset: { type: "boolean", description: "Reset the local ledger after reporting" },
+            resetPeriod: {
+              type: "string",
+              enum: ["today", "month", "total"],
+              description: "Reset only this period after reporting (wins over reset)",
+            },
           },
           additionalProperties: false,
         },
         execute: async (input) => {
           const reset = Boolean((input as { reset?: unknown } | undefined)?.reset)
+          const rawPeriod = (input as { resetPeriod?: unknown } | undefined)?.resetPeriod
+          const resetPeriod: ResetPeriod | undefined =
+            rawPeriod === "today" || rawPeriod === "month" || rawPeriod === "total" ? rawPeriod : undefined
           const report = await withLedger(async (ledger) => {
             const text = formatUsage(ledger, pricePerThousand, mode, language)
-            if (!reset) return text
-            await ctx.storage.set(USAGE_KEY, emptyLedger())
+            if (!resetPeriod && !reset) return text
+            if (resetPeriod) {
+              resetLedger(ledger, resetPeriod)
+              await ctx.storage.set(USAGE_KEY, ledger)
+            } else {
+              await ctx.storage.set(USAGE_KEY, emptyLedger())
+            }
+            // `changed` documents "the ledger changed"; the legacy reset path
+            // omitted this, leaving sidebars stale until their next poll.
+            notifyChanged()
             return `${text}\n\n${t(language, "usage.reset")}`
           })
           return { content: report }
@@ -459,8 +477,9 @@ export default Plugin.define({
     }
 
     // ---------- RPC contract (TUI / desktop sidebars) ----------
-    // Both sidebars read `status` and call `setMode`; nothing else crosses the
-    // process boundary, so the plugin's state stays the single source of truth.
+    // Both sidebars read `status`, call `setMode` and may clear local stats via
+    // `resetUsage`; nothing else crosses the process boundary, so the plugin's
+    // state stays the single source of truth.
     rpcRegistration = await ctx.rpc.register(DeepSeekRpc, {
       // Reads through `withLedger` so it observes the same serialized chain.
       status: async (input: unknown): Promise<SearchStatus> => {
@@ -503,6 +522,26 @@ export default Plugin.define({
         const message = await switchMode(action)
         // `!pristine` means switchMode could not apply the change; its message says why.
         return { ok: Boolean(pristine), mode, message }
+      },
+      // The input is plain JSON Schema, hence `unknown`: report, never throw.
+      resetUsage: async (input: unknown): Promise<ResetResult> => {
+        const raw = (input as { period?: unknown } | undefined)?.period
+        if (raw !== "today" && raw !== "month" && raw !== "total") {
+          return { ok: false, period: String(raw), message: t(language, "reset.invalid", { raw: String(raw) }) }
+        }
+        const period: ResetPeriod = raw
+        await withLedger(async (ledger) => {
+          resetLedger(ledger, period)
+          await ctx.storage.set(USAGE_KEY, ledger)
+          notifyChanged()
+          // One diagnostic line, mirroring the tally log: makes a vanished count traceable.
+          console.error(`[deepseek-search] stats reset: period=${period}`)
+        })
+        return {
+          ok: true,
+          period,
+          message: t(language, "reset.done", { scope: t(language, `usage.label.${period}`) }),
+        }
       },
     })
 

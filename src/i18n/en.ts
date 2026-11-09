@@ -26,6 +26,7 @@ export const en = {
   "action.enable": "Enable",
   "action.release": "Release",
   "action.retry": "Retry",
+  "action.reset": "Reset",
 
   // ---------- desktop panel ----------
   "panel.tooltip.refresh": "Refresh usage",
@@ -35,14 +36,20 @@ export const en = {
   "panel.label.warn": "Release to native search",
   "panel.label.error": "Retry",
   "panel.label.idle": "Retry",
+  "panel.reset": "Clear stats",
+  "panel.resetTitle": "Clear {scope} stats?",
+  "panel.resetDesc": "Local stats on this machine only. This cannot be undone.",
+  "panel.resetConfirm": "Clear",
+  "panel.resetCancel": "Cancel",
 
   // ---------- host chrome: commands, menus, toasts, dialogs ----------
   "command.open": "DeepSeek: Open usage panel",
-  "command.toggle": "DeepSeek: Enable/disable search takeover",
+  "command.toggle": "DeepSeek: search takeover and stats reset",
   "menu.description": "Search usage and the takeover switch",
   "toast.openSessionFirst": "Open a session first",
   "toast.statusMalformed": "Status payload has the wrong shape",
   "toast.modeMalformed": "Mode switch result has the wrong shape",
+  "toast.resetMalformed": "Unexpected reset response.",
   "dialog.title": "DeepSeek search",
   "dialog.enable": "Enable",
   "dialog.enableDesc": "Take over the built-in websearch",
@@ -50,6 +57,9 @@ export const en = {
   "dialog.disableDesc": "Return the built-in websearch to the host",
   "dialog.refresh": "Refresh",
   "dialog.refreshDesc": "Re-read status and usage",
+  "dialog.reset": "Clear stats",
+  "dialog.resetDesc": "Clear local usage stats by period",
+  "dialog.resetScope": "Clear {scope}",
 
   // ---------- deepseek_mode output ----------
   "mode.report": "Current search backend: {mode} (source: {source}){suffix}",
@@ -72,6 +82,8 @@ export const en = {
   "progress.fetch": "DeepSeek Fetch: fetching {url}",
   "fetch.source": "Source: {url}",
   "usage.reset": "Local stats cleared.",
+  "reset.done": "Cleared {scope} stats.",
+  "reset.invalid": "Unknown reset period: {raw}.",
 
   // ---------- deepseek_usage report ----------
   "usage.report.title":

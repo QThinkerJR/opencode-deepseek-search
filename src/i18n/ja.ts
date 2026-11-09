@@ -25,6 +25,7 @@ export const ja = {
   "action.enable": "有効化",
   "action.release": "返上",
   "action.retry": "再試行",
+  "action.reset": "リセット",
 
   // ---------- デスクトップパネル ----------
   "panel.tooltip.refresh": "使用量を更新",
@@ -34,14 +35,20 @@ export const ja = {
   "panel.label.warn": "ネイティブ検索に返上",
   "panel.label.error": "再試行",
   "panel.label.idle": "再試行",
+  "panel.reset": "統計クリア",
+  "panel.resetTitle": "{scope}の統計をクリアしますか?",
+  "panel.resetDesc": "このマシンのローカル統計のみ。元に戻せません。",
+  "panel.resetConfirm": "クリア",
+  "panel.resetCancel": "キャンセル",
 
   // ---------- ホスト側の表示：コマンド、メニュー、トースト、ダイアログ ----------
   "command.open": "DeepSeek: 使用量パネルを開く",
-  "command.toggle": "DeepSeek: 検索の引き継ぎを切り替え",
+  "command.toggle": "DeepSeek: 検索の引き継ぎと統計クリア",
   "menu.description": "検索使用量と引き継ぎスイッチ",
   "toast.openSessionFirst": "先にセッションを開いてください",
   "toast.statusMalformed": "状態データの形式が不正です",
   "toast.modeMalformed": "モード切り替え結果の形式が不正です",
+  "toast.resetMalformed": "リセット応答が異常です。",
   "dialog.title": "DeepSeek 検索",
   "dialog.enable": "有効化",
   "dialog.enableDesc": "組み込み websearch を引き継ぐ",
@@ -49,6 +56,9 @@ export const ja = {
   "dialog.disableDesc": "組み込み websearch をホストに返上",
   "dialog.refresh": "更新",
   "dialog.refreshDesc": "状態と使用量を再読み込み",
+  "dialog.reset": "統計クリア",
+  "dialog.resetDesc": "期間ごとにローカル使用統計をクリア",
+  "dialog.resetScope": "{scope}をクリア",
 
   // ---------- deepseek_mode の出力 ----------
   "mode.report": "現在の検索バックエンド: {mode}（ソース: {source}）{suffix}",
@@ -71,6 +81,8 @@ export const ja = {
   "progress.fetch": "DeepSeek Fetch 取得中: {url}",
   "fetch.source": "出典: {url}",
   "usage.reset": "ローカル統計をクリアしました。",
+  "reset.done": "{scope}の統計をクリアしました。",
+  "reset.invalid": "不明なリセット期間:{raw}。",
 
   // ---------- deepseek_usage のレポート ----------
   "usage.report.title": "DeepSeek 使用量（ローカル集計・成功リクエストで概算。現在のモード {mode}、単価 ¥{price}/1000回）",

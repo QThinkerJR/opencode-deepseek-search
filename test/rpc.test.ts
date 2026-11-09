@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { DEEPSEEK_RPC_ID, DeepSeekRpc, readModeResult, readStatus } from "../src/rpc.ts"
+import { DEEPSEEK_RPC_ID, DeepSeekRpc, readModeResult, readResetResult, readStatus } from "../src/rpc.ts"
 
 const STATUS = {
   mode: "deepseek",
@@ -20,7 +20,7 @@ const WITH_COUNTS = { ...STATUS, counts: { today: COUNTS, month: COUNTS, total: 
 test("contract exposes the agreed id, methods and changed event", () => {
   assert.equal(DEEPSEEK_RPC_ID, "deepseek-search")
   assert.equal(DeepSeekRpc.id, DEEPSEEK_RPC_ID)
-  assert.deepEqual(Object.keys(DeepSeekRpc.methods).sort(), ["setMode", "status"])
+  assert.deepEqual(Object.keys(DeepSeekRpc.methods).sort(), ["resetUsage", "setMode", "status"])
   for (const [name, method] of Object.entries(DeepSeekRpc.methods)) {
     for (const [side, schema] of [
       ["input", method.input],
@@ -162,6 +162,21 @@ test("readModeResult narrows the switch result", () => {
   assert.equal(readModeResult({ ...ok, ok: "true" }), undefined)
   assert.equal(readModeResult({ ...ok, mode: 1 }), undefined)
   assert.equal(readModeResult({ ...ok, message: undefined }), undefined)
+})
+
+test("readResetResult narrows the reset result and drops extra fields", () => {
+  const ok = { ok: true, period: "month", message: "已清零本月统计。" }
+  assert.deepEqual(readResetResult(ok), ok)
+  const failed = { ok: false, period: "week", message: "未知的重置周期:week。" }
+  assert.deepEqual(readResetResult(failed), failed)
+  for (const raw of [undefined, null, "ok", 0, [], {}]) {
+    assert.equal(readResetResult(raw), undefined)
+  }
+  assert.equal(readResetResult({ ...ok, ok: "true" }), undefined)
+  assert.equal(readResetResult({ ...ok, period: 1 }), undefined)
+  assert.equal(readResetResult({ ...ok, message: undefined }), undefined)
+  // Unknown extra fields are dropped, never propagated to the caller.
+  assert.deepEqual(readResetResult({ ...ok, extra: true }), ok)
 })
 
 const BALANCE = {

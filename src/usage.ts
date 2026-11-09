@@ -7,7 +7,7 @@
 // Everything here is pure; persistence is the caller's job (ctx.storage).
 
 import { t } from "./i18n/index.ts"
-import type { Language } from "./rpc.ts"
+import type { Language, ResetPeriod } from "./rpc.ts"
 
 export const USAGE_KEY = "usage/v1"
 export const KEEP_DAYS = 60
@@ -86,6 +86,28 @@ export function applyTally(ledger: UsageLedger, kind: Tally, pricePerThousand: n
   ledger.days[today] = day
   const keys = Object.keys(ledger.days).sort()
   for (const stale of keys.slice(0, Math.max(0, keys.length - KEEP_DAYS))) delete ledger.days[stale]
+}
+
+/**
+ * Mutates `ledger` in place: deletes every day in the requested period.
+ *
+ * `today` removes the single day key, `month` removes every key sharing the
+ * current local-timezone `YYYY-MM` prefix, and `total` clears `days` entirely.
+ * Persistence stays the caller's job, like `applyTally`.
+ */
+export function resetLedger(ledger: UsageLedger, period: ResetPeriod, today = dayKey()): void {
+  if (period === "today") {
+    delete ledger.days[today]
+    return
+  }
+  if (period === "month") {
+    const month = today.slice(0, 7)
+    for (const key of Object.keys(ledger.days)) {
+      if (key.startsWith(month)) delete ledger.days[key]
+    }
+    return
+  }
+  ledger.days = {}
 }
 
 export function sumDays(ledger: UsageLedger, pick: (key: string) => boolean): UsageDay {

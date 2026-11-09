@@ -24,6 +24,12 @@ export function isLanguage(value: unknown): value is Language {
   return value === "en" || value === "ja" || value === "zh-CN"
 }
 
+/**
+ * Granularity of a local usage reset. Mirrors the three rows of the sidebar
+ * card (today / this month / lifetime), so the user clears exactly what is shown.
+ */
+export type ResetPeriod = "today" | "month" | "total"
+
 // Shared by the today/month/total slots of `status.counts`.
 const USAGE_COUNTS_SCHEMA = {
   type: "object",
@@ -120,6 +126,28 @@ export const DeepSeekRpc = {
         additionalProperties: false,
       },
     },
+    resetUsage: {
+      input: {
+        type: "object",
+        properties: {
+          period: { type: "string", enum: ["today", "month", "total"] },
+        },
+        required: ["period"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          ok: { type: "boolean" },
+          // No enum here: a rejected value is echoed back verbatim, and an enum
+          // would fail output validation before the client could read the message.
+          period: { type: "string" },
+          message: { type: "string" },
+        },
+        required: ["ok", "period", "message"],
+        additionalProperties: false,
+      },
+    },
   },
   events: {
     // Emitted after the ledger or the mode changes.
@@ -177,6 +205,12 @@ export interface SearchStatus {
 export interface ModeSwitchResult {
   ok: boolean
   mode: string
+  message: string
+}
+
+export interface ResetResult {
+  ok: boolean
+  period: string
   message: string
 }
 
@@ -254,4 +288,12 @@ export function readModeResult(raw: unknown): ModeSwitchResult | undefined {
   const { ok, mode, message } = raw
   if (typeof ok !== "boolean" || typeof mode !== "string" || typeof message !== "string") return undefined
   return { ok, mode, message }
+}
+
+/** Defensive read of an RPC `resetUsage` result. Never throws. */
+export function readResetResult(raw: unknown): ResetResult | undefined {
+  if (!isRecord(raw)) return undefined
+  const { ok, period, message } = raw
+  if (typeof ok !== "boolean" || typeof period !== "string" || typeof message !== "string") return undefined
+  return { ok, period, message }
 }
