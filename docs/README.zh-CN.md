@@ -7,7 +7,7 @@
 
 与已占用的同名 V1 包的区别：本项目面向 **V2 插件 API**、支持**运行时切换后端**、自带**本地用量与费用估算**。
 
-> 已在 `opencode 2.2.5` + `@opencode/plugin@2.2.5`（Windows）实测。Search/Fetch 的接口事实来自
+> 已在 `opencode 2.4.5` + `@opencode/plugin@2.4.5`（Windows）实测。Search/Fetch 的接口事实来自
 > <https://api-docs.deepseek.com/zh-cn/guides/search>；余额查询接口来自
 > <https://api-docs.deepseek.com/zh-cn/api/get-user-balance>。
 
@@ -16,7 +16,7 @@ English: [README.md](https://github.com/QThinkerJR/opencode-deepseek-search/blob
 
 ## 前置条件
 
-- `opencode >= 2.2.5`（V2 插件 API）
+- `opencode >= 2.4.5`（V2 插件 API）
 - Node.js `>= 22.18`（插件直接发布 TypeScript 源码）
 - 具备 Search/Fetch 权限的 DeepSeek API Key
 - 侧边栏不需要额外依赖：渲染器由 TUI / 桌面应用提供（`@opentui/*`、`solid-js`），两个半边都从同一个包里加载
@@ -107,7 +107,8 @@ opencode service restart   # User 变量只进新进程
 | `deepseek_usage` | 本地搜索/抓取次数与费用估算，`reset: true` 整表清零，`resetPeriod` 按周期清零 |
 | `deepseek_mode` | 查询/切换搜索后端，切换结果持久化 |
 
-`websearch` 的改接**保留内置的权限确认与 `output` 结构**，审批提示与渲染都不变；结果只带 `summary`
+`websearch` 的改接**保留内置的权限确认与 `output` 结构**（顶层数组，元素为
+`{url, title?, published?, content?}`），审批提示与渲染都不变；结果只带 `summary`
 （600–800 字，本就写给模型读）或退化的 `snippet`，**永不返回网页全文**，也从不请求 `need_content`。
 
 ### 搜索语法

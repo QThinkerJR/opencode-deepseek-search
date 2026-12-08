@@ -3,6 +3,20 @@
 All notable changes to this package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-08
+
+### Changed
+
+- Follows the OpenCode upgrade: the built-in `websearch` tool now declares a top-level result array, so the reroute
+  projects to `{url, title?, published?, content?}` items and the plugin requires `opencode >= 2.4.5`.
+
+### Fixed
+
+- The rerouted `websearch` tool was rejected by the host with `Tool returned an invalid value for its output schema:
+  Expected array`: it still returned the previous `{ provider, results }` envelope with `published` nested under
+  `time`. The output now matches the built-in tool's array shape, omitting absent optionals instead of setting them
+  to `undefined`.
+
 ## [0.5.0] - 2026-11-09
 
 ### Added

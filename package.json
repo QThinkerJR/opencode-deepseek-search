@@ -1,6 +1,6 @@
 {
     "name": "@qthinker/opencode-deepseek-search",
-    "version": "0.5.0",
+    "version": "0.6.0",
     "description": "DeepSeek Search & Fetch for OpenCode V2: a switchable websearch backend, clean Markdown fetch, local usage/cost stats, and TUI + desktop sidebars",
     "type": "module",
     "license": "MIT",
@@ -47,8 +47,8 @@
         "prepublishOnly": "npm run typecheck && npm test && npm run build:gui"
     },
     "peerDependencies": {
-        "@opencode/plugin": ">=2.2.5",
-        "@opencode/theme": ">=2.2.5",
+        "@opencode/plugin": ">=2.4.5",
+        "@opencode/theme": ">=2.4.5",
         "@opentui/core": ">=0.8.0",
         "@opentui/solid": ">=0.8.0",
         "solid-js": ">=1.9.0"
@@ -71,8 +71,8 @@
         }
     },
     "devDependencies": {
-        "@opencode/plugin": "2.2.5",
-        "@opencode/theme": "2.2.5",
+        "@opencode/plugin": "2.4.5",
+        "@opencode/theme": "2.4.5",
         "@opentui/core": "^0.8.0",
         "@opentui/solid": "^0.8.0",
         "@types/node": "^24.0.0",

@@ -3,7 +3,7 @@
 [![npm version](https://img.shields.io/npm/v/@qthinker/opencode-deepseek-search)](https://www.npmjs.com/package/@qthinker/opencode-deepseek-search)
 [![license](https://img.shields.io/npm/l/@qthinker/opencode-deepseek-search)](./LICENSE)
 [![node](https://img.shields.io/node/v/@qthinker/opencode-deepseek-search)](https://nodejs.org)
-[![opencode](https://img.shields.io/badge/opencode-%E2%89%A52.2.5-black)](https://opencode.ai)
+[![opencode](https://img.shields.io/badge/opencode-%E2%89%A52.4.5-black)](https://opencode.ai)
 
 DeepSeek Search & Fetch as an OpenCode V2 plugin: **the built-in `websearch` tool routes to DeepSeek**, plus a clean
 Markdown fetch tool, local usage/cost stats, your **live account balance**, a **persisted** backend switch, and
@@ -15,13 +15,13 @@ Ways back to native search: the sidebar switch, the `mode` option, or a `deepsee
 Differs from the existing same-named V1 package: this one targets the **V2 plugin API**, switches backends **at
 runtime**, and reports **local usage and estimated cost**.
 
-> Verified against `opencode 2.2.5` with `@opencode/plugin@2.2.5` on Windows. Search/Fetch API facts come from
+> Verified against `opencode 2.4.5` with `@opencode/plugin@2.4.5` on Windows. Search/Fetch API facts come from
 > <https://api-docs.deepseek.com/zh-cn/guides/search>; the balance endpoint from
 > <https://api-docs.deepseek.com/zh-cn/api/get-user-balance>.
 
 ## Requirements
 
-- `opencode >= 2.2.5` (V2 plugin API)
+- `opencode >= 2.4.5` (V2 plugin API)
 - Node.js `>= 22.18` (the plugin ships TypeScript sources)
 - A DeepSeek API key with Search/Fetch access
 - For the sidebars: nothing extra — the TUI and the desktop app provide the renderer (`@opentui/*`, `solid-js`) and
@@ -118,9 +118,10 @@ Japanese README.
 | `deepseek_usage` | Local search/fetch counts and estimated cost; `reset: true` clears it, `resetPeriod` clears one period |
 | `deepseek_mode` | Report or switch the search backend; the switch is persisted |
 
-The reroute **keeps the built-in permission check and the declared `output` shape**, so approval prompts and rendering
-are unchanged. Results carry `summary` (600–800 chars, written for models) or `snippet` — never the full page text,
-and `need_content` is never requested.
+The reroute **keeps the built-in permission check and the declared `output` shape** — a top-level array of
+`{url, title?, published?, content?}` items — so approval prompts and rendering are unchanged. Results carry
+`summary` (600–800 chars, written for models) or `snippet` — never the full page text, and `need_content` is never
+requested.
 
 ### Search syntax
 

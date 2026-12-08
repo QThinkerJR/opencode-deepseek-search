@@ -250,12 +250,16 @@ export default Plugin.define({
       const oriQuestion = oriBySession.get(context.sessionID)
       const results = await runSearch(query, context.signal, { oriQuestion, localization })
       return {
-        output: {
-          provider: PROVIDER_ID,
-          // Project back to the built-in tool's declared result shape: internal
-          // quality fields (authority/rerankScore) stay out of the tool output.
-          results: results.map((r) => ({ url: r.url, title: r.title, content: r.content, time: r.time })),
-        },
+        // Project back to the built-in tool's declared output shape (2.4.5: a
+        // top-level array with a flat `published`): internal quality fields
+        // (authority/rerankScore) stay out of the tool output, and absent
+        // optionals are omitted exactly like the host's own projection.
+        output: results.map((r) => ({
+          url: r.url,
+          ...(r.title === undefined ? {} : { title: r.title }),
+          ...(r.content === undefined ? {} : { content: r.content }),
+          ...(r.time.published === undefined ? {} : { published: r.time.published }),
+        })),
         // Rendered from the full objects: the [authoritative] marker needs authority.
         content: formatSearchResults(results),
         metadata: { provider: PROVIDER_ID },
