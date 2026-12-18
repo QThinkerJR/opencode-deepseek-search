@@ -3,7 +3,7 @@
 [![npm version](https://img.shields.io/npm/v/@qthinker/opencode-deepseek-search)](https://www.npmjs.com/package/@qthinker/opencode-deepseek-search)
 [![license](https://img.shields.io/npm/l/@qthinker/opencode-deepseek-search)](./LICENSE)
 [![node](https://img.shields.io/node/v/@qthinker/opencode-deepseek-search)](https://nodejs.org)
-[![opencode](https://img.shields.io/badge/opencode-%E2%89%A52.4.5-black)](https://opencode.ai)
+[![opencode](https://img.shields.io/badge/opencode-%E2%89%A52.6.3-black)](https://opencode.ai)
 
 DeepSeek Search & Fetch as an OpenCode V2 plugin: **the built-in `websearch` tool routes to DeepSeek**, plus a clean
 Markdown fetch tool, local usage/cost stats, your **live account balance**, a **persisted** backend switch, and
@@ -15,17 +15,17 @@ Ways back to native search: the sidebar switch, the `mode` option, or a `deepsee
 Differs from the existing same-named V1 package: this one targets the **V2 plugin API**, switches backends **at
 runtime**, and reports **local usage and estimated cost**.
 
-> Verified against `opencode 2.4.5` with `@opencode/plugin@2.4.5` on Windows. Search/Fetch API facts come from
+> Verified against `opencode 2.6.3` with `@opencode/plugin@2.6.3` on Windows. Search/Fetch API facts come from
 > <https://api-docs.deepseek.com/zh-cn/guides/search>; the balance endpoint from
 > <https://api-docs.deepseek.com/zh-cn/api/get-user-balance>.
 
 ## Requirements
 
-- `opencode >= 2.4.5` (V2 plugin API)
+- `opencode >= 2.6.3` (V2 plugin API and the desktop Psychoscript GUI plugin API)
 - Node.js `>= 22.18` (the plugin ships TypeScript sources)
 - A DeepSeek API key with Search/Fetch access
-- For the sidebars: nothing extra — the TUI and the desktop app provide the renderer (`@opentui/*`, `solid-js`) and
-  load the plugin's two halves from the same package
+- For the sidebars: nothing extra — the TUI provides its renderer (`@opentui/*`, `solid-js`) and OpenCode Desktop
+  provides the GUI plugin host (`@opencode/plugin`, `@opencode/ui`); both halves load from the same package
 
 ## Install
 
@@ -84,8 +84,8 @@ Local development points at the repository directory (a config entry must be a *
 `opencode plugin list` should then show `deepseek-search` with source `local` or the package name.
 
 Reload rules: the **server half** re-runs in place when you save a source file — no `/reload`, no service restart.
-The other two halves are clients: restart the **TUI**, and reload the **desktop window**, to pick up a change to
-`tui.ts` / `gui-experimental.cjs` (and run `npm run build:gui` first when working from a clone).
+The other two halves are clients: restart the **TUI**, and rebuild (`npm run build:gui`) then use **Reload** under
+Settings › Extensions › Plugins (or reload the desktop window) after changing the desktop half under `src/gui/`.
 
 ## Options
 
@@ -214,7 +214,8 @@ The plugin also shows up where you work, and can be switched without the model o
 - The action row always says what a click does. When no API key is configured there is no takeover action to take, so
   it shows the fix instead (`DEEPSEEK_API_KEY`; the desktop panel still offers *Clear stats*, which needs no key);
   when the built-in tool could not be patched it reports *not taken over* rather than pretending to be enabled.
-- Stats refresh on a `changed` event emitted after every tally, switch, and reset, with a 10-second reread as a
+- The TUI and desktop panels refresh on the `changed` event emitted after every tally, switch, and reset (the
+  desktop subscribes to `rpc.deepseek-search.changed` through `Server.OnEvent`), with a 10-second reread as a
   fallback in both surfaces.
 - The body closes with your **account balance**, read from `GET /user/balance` with the same API key
   (<https://api-docs.deepseek.com/zh-cn/api/get-user-balance>) — the usage rows read as the receipt and the account
@@ -229,12 +230,19 @@ The plugin also shows up where you work, and can be switched without the model o
   labels, and below the numeric floor the three usage rows collapse into one row that still carries a number
   instead of three bare labels.
 
-The desktop half ships as a prebuilt CommonJS bundle (`gui-experimental.cjs`). Published packages include it; if you
-run the plugin from a clone, build it once — the TUI half needs no build and loads from TypeScript like the server half:
+The desktop half is a Psychoscript GUI plugin folder: `gui/plugin.toml` (id `deepseek-search`, contract `1.20`,
+capability `server-write`) plus a prebuilt CommonJS entry `gui/init.js` (`plugin.defineWindow`, `@opencode/ui` nodes,
+`Server.RpcAsync`). Published packages include both files; if you run the plugin from a clone, build the entry once
+(the TUI half needs no build and loads from TypeScript like the server half):
 
 ```bash
 npm install && npm run build:gui
 ```
+
+On first load OpenCode Desktop asks to enable the plugin and lists its `server-write` capability (needed to call the
+plugin's RPC methods); approve it once. The files' SHA-256 is remembered, so a later rebuild asks again; **Reload** in
+Settings › Extensions › Plugins picks up the new build. The legacy `gui-experimental.cjs` bundle is no longer loaded
+by OpenCode Desktop 2.6.3+ and the server logs a `legacy Electron .cjs GUI bundle` warning for it.
 
 ## Usage and cost
 
@@ -280,7 +288,8 @@ contain text that tries to steer the model.
 | `403` / `404` on fetch | The site blocks extraction or the page has no readable text; try the built-in `webfetch` |
 | Search still hits the native backend | `mode` or the persisted switch is `native`; if both are `deepseek`, the built-in `websearch` tool was not found — use config `"websearch": { "provider": "deepseek" }` |
 | TUI sidebar has no DeepSeek card | Check `opencode plugin list`: the card comes from the **active server plugin**, so `opencode.json(c)` is what matters — `cli.json` does not need it. Restart the TUI after installing |
-| Desktop has no DeepSeek entry in the *New tab* list | The desktop reads plugins from the **global** `opencode.jsonc`, and its bundle must exist — run `npm run build:gui` when working from a clone, then reload the window |
+| Desktop has no DeepSeek entry in the *New tab* list | The desktop reads GUI plugins from the **global** `opencode.jsonc`; ensure `gui/plugin.toml` and the built `gui/init.js` exist (run `npm run build:gui` in a clone), approve the plugin under Settings › Extensions › Plugins, then click **Reload** or reload the window. If the log shows `legacy Electron .cjs GUI bundle`, the cached package is still pre-0.7.0 |
+| Desktop asks to enable DeepSeek again after a rebuild | Expected: approval is bound to the plugin files' SHA-256; approve the new build once under Settings › Extensions › Plugins, then click **Reload** |
 | Sidebar says `读取失败` (zh-CN UI; `Read failed` elsewhere) | The half cannot reach the RPC: check `opencode plugin list` reports `deepseek-search` as active, then look for `/api/rpc/deepseek-search/status` in `~/.local/share/opencode/log/opencode.log`. A `400 rpc.invalid_input` means a half and the server disagree on the contract — reload that client |
 
 ## Local development
@@ -290,10 +299,10 @@ cd D:\repos\opencode-deepseek-search
 npm install
 npm run typecheck     # tsc --noEmit, both the server/TUI config and the GUI config
 npm test              # node --test, pure functions, zero cost
-npm run build:gui     # src/gui -> gui-experimental.cjs (the desktop half's bundle)
-node --experimental-strip-types scripts/check-gui-bundle.ts   # bundle shape check, run in CI
+npm run build:gui     # src/gui -> gui/init.js (the desktop half's CommonJS entry)
+node --experimental-strip-types scripts/check-gui-bundle.ts   # manifest + entry shape check, run in CI
 npm run smoke         # real API smoke; skipped without DEEPSEEK_API_KEY
-npm pack --dry-run    # audit the publish artifacts — run build:gui first, `pack` does not build the bundle
+npm pack --dry-run    # audit the publish artifacts — run build:gui first, `pack` does not build the entry
 ```
 
 Layout:
@@ -307,24 +316,23 @@ src/usage.ts          # pure ledger: micro-CNY pricing, 60-day prune, defensive 
 src/rpc.ts            # RPC contract shared by the server, TUI and desktop halves
 src/status-view.ts    # pure view model both sidebars derive their copy from
 src/tui/              # TUI half: card element tree + plugin wiring
-src/gui/              # desktop half: side panel component + plugin wiring
-vite.config.ts        # builds src/gui into the root gui-experimental.cjs bundle
+src/gui/              # desktop half: ui-node panel + plugin.defineWindow wiring
+gui/plugin.toml       # desktop Psychoscript manifest (id, contract, server-write capability)
+gui/init.js           # built CommonJS desktop entry (git-ignored, published)
+vite.config.ts        # builds src/gui into gui/init.js
 test/*.test.ts        # pure-function tests
 scripts/smoke.ts      # real-API smoke (6 steps)
-scripts/check-gui-bundle.ts # bundle shape check, run in CI after build:gui
-.github/workflows/    # ci (build + typecheck + test + bundle check) / release
+scripts/check-gui-bundle.ts # manifest + entry shape check, run in CI after build:gui
+.github/workflows/    # ci (build + typecheck + test + GUI check) / release
 ```
 
-Two packaging traps (already avoided — do not reintroduce them):
+Two packaging rules (keep them when changing the package):
 
 1. A configured local plugin path must be a **directory**; a single file is dropped.
-2. Do **not** add `exports` to `package.json`: with `name` + `exports`, OpenCode resolves the directory by package
-   name, and when the resolved entrypoint falls outside the directory it is **silently dropped** (no log line,
-   it just disappears from `plugin list`).
-
-Both hold for every half of the plugin: `index.ts`, `tui.ts` and `gui-experimental.cjs` sit at the repository root,
-which is what both the directory and the installed-package resolution paths find. `test/packaging.test.ts` fails if
-`exports` comes back or a root entry stops resolving.
+2. Point `package.json` `"exports"` at every part: `"."` → `./index.ts`, `"./tui"` → `./tui.ts`, and
+   `"./gui-experimental"` → `./gui/plugin.toml`. OpenCode Desktop only classifies a `./gui-experimental` target
+   named `plugin.toml` as a Psychoscript plugin; a `.cjs`/`.js` target is treated as the removed legacy bundle.
+   All three targets live inside the package directory, and `test/packaging.test.ts` fails if a part stops resolving.
 
 Source edits hot-reload on save; verify with `opencode plugin list` plus one real search.
 

@@ -43,7 +43,6 @@ export const zh = {
   // ---------- 宿主 chrome：命令、菜单、toast、对话框 ----------
   "command.open": "DeepSeek: 打开统计面板",
   "command.toggle": "DeepSeek: 搜索接管与统计清零",
-  "menu.description": "搜索用量与接管开关",
   "toast.openSessionFirst": "请先打开一个会话",
   "toast.statusMalformed": "状态数据格式不符",
   "toast.modeMalformed": "模式切换结果格式不符",

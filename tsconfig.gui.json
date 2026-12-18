@@ -1,9 +1,11 @@
 {
-  "extends": "./tsconfig.json",
+  "extends": "@opencode/plugin/gui-experimental/tsconfig.json",
   "compilerOptions": {
-    "jsx": "preserve",
-    "jsxImportSource": "solid-js"
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "types": []
   },
-  "include": ["src/gui"],
-  "exclude": []
+  "include": ["src/gui/**/*.ts"]
 }

@@ -45,7 +45,6 @@ export const en = {
   // ---------- host chrome: commands, menus, toasts, dialogs ----------
   "command.open": "DeepSeek: Open usage panel",
   "command.toggle": "DeepSeek: search takeover and stats reset",
-  "menu.description": "Search usage and the takeover switch",
   "toast.openSessionFirst": "Open a session first",
   "toast.statusMalformed": "Status payload has the wrong shape",
   "toast.modeMalformed": "Mode switch result has the wrong shape",

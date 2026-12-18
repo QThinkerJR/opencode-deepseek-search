@@ -44,7 +44,6 @@ export const ja = {
   // ---------- ホスト側の表示：コマンド、メニュー、トースト、ダイアログ ----------
   "command.open": "DeepSeek: 使用量パネルを開く",
   "command.toggle": "DeepSeek: 検索の引き継ぎと統計クリア",
-  "menu.description": "検索使用量と引き継ぎスイッチ",
   "toast.openSessionFirst": "先にセッションを開いてください",
   "toast.statusMalformed": "状態データの形式が不正です",
   "toast.modeMalformed": "モード切り替え結果の形式が不正です",

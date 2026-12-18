@@ -2,8 +2,8 @@
 // sidebars (client side).
 //
 // Type-only imports only: this module must stay loadable from all three
-// runtimes (Node type-stripping for the server and the TUI, a CJS bundle for
-// the desktop app), so it carries no runtime dependency.
+// runtimes (Node type-stripping for the server and the TUI, the CommonJS
+// desktop entry for OpenCode Desktop), so it carries no runtime dependency.
 //
 // The schemas are plain JSON Schema, so `Rpc.Input` / `Rpc.Output` degrade to
 // `unknown` on the client. `readStatus` / `readModeResult` narrow that back

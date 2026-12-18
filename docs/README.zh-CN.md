@@ -7,7 +7,7 @@
 
 与已占用的同名 V1 包的区别：本项目面向 **V2 插件 API**、支持**运行时切换后端**、自带**本地用量与费用估算**。
 
-> 已在 `opencode 2.4.5` + `@opencode/plugin@2.4.5`（Windows）实测。Search/Fetch 的接口事实来自
+> 已在 `opencode 2.6.3` + `@opencode/plugin@2.6.3`（Windows）实测。Search/Fetch 的接口事实来自
 > <https://api-docs.deepseek.com/zh-cn/guides/search>；余额查询接口来自
 > <https://api-docs.deepseek.com/zh-cn/api/get-user-balance>。
 
@@ -16,10 +16,11 @@ English: [README.md](https://github.com/QThinkerJR/opencode-deepseek-search/blob
 
 ## 前置条件
 
-- `opencode >= 2.4.5`（V2 插件 API）
+- `opencode >= 2.6.3`（V2 插件 API 与桌面端 Psychoscript GUI 插件 API）
 - Node.js `>= 22.18`（插件直接发布 TypeScript 源码）
 - 具备 Search/Fetch 权限的 DeepSeek API Key
-- 侧边栏不需要额外依赖：渲染器由 TUI / 桌面应用提供（`@opentui/*`、`solid-js`），两个半边都从同一个包里加载
+- 侧边栏不需要额外依赖：TUI 由自身提供渲染器（`@opentui/*`、`solid-js`），桌面端由 OpenCode Desktop 提供 GUI 插件宿主
+  （`@opencode/plugin`、`@opencode/ui`）；两个半边都从同一个包里加载
 
 ## 安装
 
@@ -77,7 +78,8 @@ opencode service restart   # User 变量只进新进程
 里应出现 `deepseek-search`，来源为 `local` 或包名。
 
 重载规则：**服务端半边**保存源码后原位置重跑，不需要 `/reload`、也不用重启服务；另外两个半边是客户端——
-改了 `tui.ts` 要**重启 TUI**，改了 `gui-experimental.cjs` 要**重载桌面窗口**（从源码目录跑时先 `npm run build:gui`）。
+改了 `tui.ts` 要**重启 TUI**；改了 `src/gui/` 后先 `npm run build:gui`，再到桌面端 **Settings › Extensions › Plugins**
+点 **Reload**（或重载桌面窗口）加载新的 `gui/init.js`。
 
 ## 选项
 
@@ -192,7 +194,7 @@ deepseek_mode 开关（storage: mode/v1）  >  options.mode  >  内置默认
   `deepseek_fetch`、`deepseek_usage`、`deepseek_mode` 仍然注册，状态同样落在 `mode/v1`。
 - 动作行只说点击真的会做什么。没有配置 API Key 时没有可做的接管动作，就显示该怎么修（`DEEPSEEK_API_KEY`；
   桌面面板仍保留无需 Key 的「统计清零」）；内置工具没能打上补丁时显示「未接管」，而不是假装已启用。
-- 每次记账、每次切换与每次清零后都会发 `changed` 事件触发刷新，两个面另有 10 秒重读作为兜底。
+- TUI 与桌面面板都监听 `changed` 事件刷新（桌面通过 `Server.OnEvent("rpc.deepseek-search.changed")` 订阅；每次记账、切换与清零都会触发），两面另有 10 秒重读作为兜底。
 - **正文末行是你的账户余额**（服务端用同一个 Key 调官方查询余额接口 `GET /user/balance`，来源：
   <https://api-docs.deepseek.com/zh-cn/api/get-user-balance>；缓存 60 秒、失败保留上次值）：
   三行用量读作小票，账户真相落在下面。仅在接管启用或原生模式这两态显示——只有这两态卡片真正指向账户。
@@ -202,12 +204,18 @@ deepseek_mode 开关（storage: mode/v1）  >  options.mode  >  内置默认
 - **显示阶梯以金额为先**：变窄时费用数字比文字标签活得更久；低于数字下限后三行用量并作一行、仍然带数字，
   不会出现三个光秃秃的标签。
 
-桌面半边以预构建的 CommonJS bundle（`gui-experimental.cjs`）发布：npm 安装自带；如果你从源码目录跑，需要构建一次
-（TUI 半边零构建，和服务端一样直接加载 TypeScript）：
+桌面半边是一个 Psychoscript GUI 插件目录：`gui/plugin.toml`（id `deepseek-search`、contract `1.20`、能力
+`server-write`）+ 预构建的 CommonJS 入口 `gui/init.js`（`plugin.defineWindow`、`@opencode/ui` 节点、`Server.RpcAsync`）。
+npm 安装自带这两个文件；如果你从源码目录跑，需要构建一次（TUI 半边零构建，和服务端一样直接加载 TypeScript）：
 
 ```bash
 npm install && npm run build:gui
 ```
+
+首次加载时 OpenCode Desktop 会询问是否启用该插件，并列出它申请的 `server-write` 能力（用于调用插件自己的 RPC）；
+批准一次即可。桌面端会记住这些文件的 SHA-256，之后重新构建会再次询问；在 **Settings › Extensions › Plugins** 点
+**Reload** 即可加载新构建。OpenCode Desktop 2.6.3+ 已不再加载旧的 `gui-experimental.cjs` bundle，服务端会为它记录
+`legacy Electron .cjs GUI bundle` 警告。
 
 ## 用量与费用
 
@@ -249,7 +257,8 @@ query（以及作为 `ori_question` 附带发送的最近用户输入与配置�
 | Fetch 报 `403` / `404` | 站点策略拦截或无正文可提取，可改用内置 `webfetch` |
 | 搜索仍是原生后端 | `mode` 或持久化开关为 `native`；若两处都已完成仍如此，说明未找到内置 `websearch` 工具，用配置 `"websearch": { "provider": "deepseek" }` |
 | TUI 侧边栏里没有 DeepSeek 卡片 | 先看 `opencode plugin list` 是否显示 `deepseek-search` 处于 active——卡片来自**活跃的服务端插件**，所以关键是 `opencode.json(c)`，`cli.json` 不需要它；装完重启一次 TUI |
-| 桌面 New tab 列表里没有 DeepSeek | 桌面只读**全局** `opencode.jsonc`；且 bundle 必须存在——从源码目录跑时先 `npm run build:gui`，再重载窗口 |
+| 桌面 New tab 列表里没有 DeepSeek | 桌面只从**全局** `opencode.jsonc` 读取 GUI 插件；确认 `gui/plugin.toml` 与构建出的 `gui/init.js` 存在（源码目录跑先 `npm run build:gui`），在 **Settings › Extensions › Plugins** 批准插件，再点 **Reload** 或重载窗口。若日志仍出现 `legacy Electron .cjs GUI bundle`，说明缓存里的包还是 0.7.0 之前版本 |
+| 重新构建后桌面又弹出启用 DeepSeek | 正常现象：授权绑定到插件文件的 SHA-256；在 **Settings › Extensions › Plugins** 对新构建再批准一次，然后点 **Reload** |
 | 侧边栏显示「读取失败」 | 该半边连不上 RPC：先 `opencode plugin list` 确认 `deepseek-search` 处于 active，再到 `~/.local/share/opencode/log/opencode.log` 里看 `/api/rpc/deepseek-search/status`。若是 `400 rpc.invalid_input`，说明半边与服务端契约不一致——重载那个客户端 |
 
 ## 本地开发与自检
@@ -259,10 +268,10 @@ cd D:\repos\opencode-deepseek-search
 npm install
 npm run typecheck     # tsc --noEmit，服务端/TUI 与 GUI 两个配置各跑一次
 npm test              # node --test，纯函数单测（零成本）
-npm run build:gui     # src/gui -> gui-experimental.cjs（桌面半边的 bundle）
-node --experimental-strip-types scripts/check-gui-bundle.ts   # bundle 形态检查，CI 里会跑
+npm run build:gui     # src/gui -> gui/init.js（桌面半边的 CommonJS 入口）
+node --experimental-strip-types scripts/check-gui-bundle.ts   # 清单与入口形态检查，CI 里会跑
 npm run smoke         # 真实调用冒烟，无 DEEPSEEK_API_KEY 自动 skip
-npm pack --dry-run    # 发布前产物审计——先跑 build:gui，`pack` 本身不会构建 bundle
+npm pack --dry-run    # 发布前产物审计——先跑 build:gui，`pack` 本身不会构建入口
 ```
 
 目录结构：
@@ -276,22 +285,24 @@ src/usage.ts          # 纯账本：微元计价、60 天裁剪、防御性解�
 src/rpc.ts            # 服务端 / TUI / 桌面三端共享的 RPC 契约
 src/status-view.ts    # 纯视图模型：两个侧边栏的文案都从这里派生
 src/tui/              # TUI 半边：卡片元素树 + 插件接线
-src/gui/              # 桌面半边：侧面板组件 + 插件接线
-vite.config.ts        # 把 src/gui 构建成根目录的 gui-experimental.cjs
+src/gui/              # 桌面半边：ui 节点面板 + plugin.defineWindow 接线
+gui/plugin.toml       # 桌面 Psychoscript 清单（id、contract、server-write 能力）
+gui/init.js           # 构建出的 CommonJS 桌面入口（git 忽略，发布包含）
+vite.config.ts        # 把 src/gui 构建成 gui/init.js
 test/*.test.ts        # 纯函数单测
 scripts/smoke.ts      # 真实 API 冒烟（6 步）
-scripts/check-gui-bundle.ts # bundle 形态检查，CI 里在 build:gui 之后跑
-.github/workflows/    # ci（构建 + typecheck + test + bundle 检查）/ release
+scripts/check-gui-bundle.ts # 清单与入口形态检查，CI 里在 build:gui 之后跑
+.github/workflows/    # ci（构建 + typecheck + test + GUI 检查）/ release
 ```
 
-两个形态上的坑（都已规避，改动时别踩回去）：
+两条打包规则（改包时不要破坏）：
 
 1. config 里的本地插件条目必须是**目录**，指向单个文件会被丢弃；
-2. `package.json` 不要加 `exports`——带 `name`+`exports` 时 OpenCode 会改按包名解析该目录，
-   解析结果落在目录外就被**静默丢弃**（日志无报错，`plugin list` 里直接消失）。
+2. `package.json` 的 `"exports"` 要指向每个半边：`"."` → `./index.ts`、`"./tui"` → `./tui.ts`、
+   `"./gui-experimental"` → `./gui/plugin.toml`。OpenCode Desktop 只把目标名为 `plugin.toml` 的
+   `./gui-experimental` 识别为 Psychoscript 插件；目标为 `.cjs`/`.js` 会被当作已移除的旧 bundle。
 
-两条对插件的每个半边都成立：`index.ts`、`tui.ts`、`gui-experimental.cjs` 都放在仓库根目录，目录解析与
-安装包解析两条路径都靠这个位置找到它们。`test/packaging.test.ts` 会在 `exports` 被加回来或某个根入口解析不到时失败。
+三个目标都在包目录内，`test/packaging.test.ts` 会在任一半边解析不到时失败。
 
 改完源码保存即热重载；验证手法：`opencode plugin list` + 实际搜一次看结果来源。
 

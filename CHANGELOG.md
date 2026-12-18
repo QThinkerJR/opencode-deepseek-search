@@ -3,6 +3,29 @@
 All notable changes to this package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] - 2026-12-18
+
+### Fixed
+
+- The desktop launcher no longer shows two DeepSeek entries in the `+` menu and New tab list: the panel's built-in
+  launcher (`PanelSpec.launcher` defaults to `true`) already lists it, so the extra `session.panel` menu item was
+  removed.
+
+### Changed
+
+- **Desktop side panel migrated to the OpenCode Desktop Psychoscript GUI plugin API**: the desktop half is now a
+  `gui/plugin.toml` manifest (id `deepseek-search`, contract `1.20`, capability `server-write`) plus the built
+  CommonJS entry `gui/init.js` using `plugin.defineWindow`, `@opencode/ui` nodes and `Server.RpcAsync`. OpenCode
+  Desktop 2.6.3+ no longer loads the legacy `@opencode/plugin/gui` Solid bundle (`gui-experimental.cjs`); the server
+  now logs a `legacy Electron .cjs GUI bundle` warning instead of showing the panel. Requires `opencode >= 2.6.3`.
+- `package.json` now exports all plugin parts: `.` → `./index.ts`, `./tui` → `./tui.ts`,
+  `./gui-experimental` → `./gui/plugin.toml`; published `files` include `gui/plugin.toml` and `gui/init.js`.
+  Dev dependencies are aligned to `@opencode/plugin@2.6.3` / `@opencode/theme@2.6.3`.
+- The desktop panel renders with semantic theme tokens and localized labels driven by the same server-resolved
+  `status.language` as the TUI; RPC responses unwrap the `{ output }` envelope returned by `Server.RpcAsync`.
+- The desktop panel subscribes to the server's `rpc.deepseek-search.changed` event through `Server.OnEvent` and
+  keeps the 10-second poll as a missed-event fallback.
+
 ## [0.6.0] - 2026-12-08
 
 ### Changed

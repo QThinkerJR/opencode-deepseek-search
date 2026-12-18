@@ -1,0 +1,7 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "deepseek-search"
+name = "DeepSeek Search & Fetch"
+version = "0.7.0"
+contract = "1.20"
+description = "DeepSeek search takeover, usage and account balance in the session side region"
+capabilities = ["server-write"]
