@@ -18,16 +18,18 @@ const DAY = "2026-11-01"
 test("successful requests are billed, empty and failed ones are not", () => {
   const ledger = emptyLedger()
   applyTally(ledger, "search", 5, DAY)
+  applyTally(ledger, "imageSearch", 5, DAY)
   applyTally(ledger, "fetch", 5, DAY)
   applyTally(ledger, "empty", 5, DAY)
   applyTally(ledger, "failed", 5, DAY)
   const day = ledger.days[DAY]
   assert.equal(day?.search, 1)
+  assert.equal(day?.imageSearch, 1)
   assert.equal(day?.fetch, 1)
   assert.equal(day?.empty, 1)
   assert.equal(day?.failed, 1)
-  assert.equal(day?.costMicro, 10_000)
-  assert.equal(formatYuan(day?.costMicro ?? 0), "¥0.0100")
+  assert.equal(day?.costMicro, 15_000)
+  assert.equal(formatYuan(day?.costMicro ?? 0), "¥0.0150")
 })
 
 test("cost uses integer micro-yuan so repeated adds do not drift", () => {
@@ -52,10 +54,11 @@ test("parseLedger tolerates missing, legacy and corrupt values", () => {
   assert.deepEqual(parseLedger(undefined), { v: 1, days: {} })
   assert.deepEqual(parseLedger({ days: "nope" }), { v: 1, days: {} })
   assert.deepEqual(parseLedger({ days: { "not-a-day": { search: 3 }, [DAY]: { search: 2 } } }).days, {
-    [DAY]: { search: 2, fetch: 0, empty: 0, failed: 0, costMicro: 0 },
+    [DAY]: { search: 2, imageSearch: 0, fetch: 0, empty: 0, failed: 0, costMicro: 0 },
   })
   assert.deepEqual(parseLedger({ days: { [DAY]: { search: -5, costMicro: "x" } } }).days[DAY], {
     search: 0,
+    imageSearch: 0,
     fetch: 0,
     empty: 0,
     failed: 0,
@@ -69,9 +72,9 @@ test("formatUsage reports today, this month and lifetime totals", () => {
   applyTally(ledger, "search", 5, DAY)
   applyTally(ledger, "fetch", 5, DAY)
   const report = formatUsage(ledger, 5, "deepseek", "zh-CN", DAY)
-  assert.match(report, /今日 2026-11-01: 搜索 1 · 抓取 1/)
-  assert.match(report, /本月 2026-11: 搜索 1 · 抓取 1/)
-  assert.match(report, /累计: 搜索 2 · 抓取 1/)
+  assert.match(report, /今日 2026-11-01: 搜索 1 · 搜图 0 · 抓取 1/)
+  assert.match(report, /本月 2026-11: 搜索 1 · 搜图 0 · 抓取 1/)
+  assert.match(report, /累计: 搜索 2 · 搜图 0 · 抓取 1/)
   assert.match(report, /估算 ¥0\.0150/)
   assert.match(report, /当前模式 deepseek/)
   assert.match(report, /账号侧账单为准/)
@@ -83,19 +86,20 @@ test("usageSummaryLines separates today, this month and lifetime totals", () => 
   applyTally(ledger, "search", 5, "2026-10-31")
   applyTally(ledger, "search", 5, "2026-10-31")
   applyTally(ledger, "search", 5, DAY)
+  applyTally(ledger, "imageSearch", 5, DAY)
   applyTally(ledger, "fetch", 5, DAY)
   applyTally(ledger, "empty", 5, DAY)
   applyTally(ledger, "failed", 5, DAY)
   applyTally(ledger, "fetch", 5, "2026-11-02")
 
   const lines = usageSummaryLines(ledger, "zh-CN", "2026-11-02")
-  assert.equal(lines.today, "搜索 0 · 抓取 1 · 空/失 0 · ¥0.0050")
-  assert.equal(lines.month, "搜索 1 · 抓取 2 · 空/失 2 · ¥0.0150")
-  assert.equal(lines.total, "搜索 3 · 抓取 2 · 空/失 2 · ¥0.0250")
+  assert.equal(lines.today, "搜索 0 · 搜图 0 · 抓取 1 · 空/失 0 · ¥0.0050")
+  assert.equal(lines.month, "搜索 1 · 搜图 1 · 抓取 2 · 空/失 2 · ¥0.0200")
+  assert.equal(lines.total, "搜索 3 · 搜图 1 · 抓取 2 · 空/失 2 · ¥0.0300")
 })
 
 test("usageSummaryLines reports zeroes for an empty ledger", () => {
-  const zero = "搜索 0 · 抓取 0 · 空/失 0 · ¥0.0000"
+  const zero = "搜索 0 · 搜图 0 · 抓取 0 · 空/失 0 · ¥0.0000"
   assert.deepEqual(usageSummaryLines(emptyLedger(), "zh-CN", DAY), { today: zero, month: zero, total: zero })
 })
 
@@ -104,9 +108,9 @@ test("formatUsage renders the English report", () => {
   applyTally(ledger, "search", 5, DAY)
   applyTally(ledger, "fetch", 5, DAY)
   const report = formatUsage(ledger, 5, "deepseek", "en", DAY)
-  assert.match(report, /Today 2026-11-01: searches 1 · fetches 1/)
-  assert.match(report, /Month 2026-11: searches 1 · fetches 1/)
-  assert.match(report, /Total: searches 1 · fetches 1/)
+  assert.match(report, /Today 2026-11-01: searches 1 · images 0 · fetches 1/)
+  assert.match(report, /Month 2026-11: searches 1 · images 0 · fetches 1/)
+  assert.match(report, /Total: searches 1 · images 0 · fetches 1/)
   assert.match(report, /est\. ¥0\.0100/)
   assert.match(report, /current mode deepseek/)
   assert.match(report, /account-side bill is authoritative/)
@@ -116,9 +120,9 @@ test("formatUsage renders the Japanese report", () => {
   const ledger = emptyLedger()
   applyTally(ledger, "search", 5, DAY)
   const report = formatUsage(ledger, 5, "native", "ja", DAY)
-  assert.match(report, /今日 2026-11-01: 検索 1/)
-  assert.match(report, /今月 2026-11: 検索 1/)
-  assert.match(report, /合計: 検索 1/)
+  assert.match(report, /今日 2026-11-01: 検索 1 · 画像 0/)
+  assert.match(report, /今月 2026-11: 検索 1 · 画像 0/)
+  assert.match(report, /合計: 検索 1 · 画像 0/)
   assert.match(report, /現在のモード native/)
 })
 
@@ -126,11 +130,11 @@ test("usageSummaryLines renders in English and Japanese", () => {
   const ledger = emptyLedger()
   applyTally(ledger, "fetch", 5, DAY)
   assert.deepEqual(usageSummaryLines(ledger, "en", DAY), {
-    today: "Search 0 · Fetch 1 · empty/failed 0 · ¥0.0050",
-    month: "Search 0 · Fetch 1 · empty/failed 0 · ¥0.0050",
-    total: "Search 0 · Fetch 1 · empty/failed 0 · ¥0.0050",
+    today: "Search 0 · Image 0 · Fetch 1 · empty/failed 0 · ¥0.0050",
+    month: "Search 0 · Image 0 · Fetch 1 · empty/failed 0 · ¥0.0050",
+    total: "Search 0 · Image 0 · Fetch 1 · empty/failed 0 · ¥0.0050",
   })
-  assert.equal(usageSummaryLines(ledger, "ja", DAY).today, "検索 0 · 取得 1 · 空/失敗 0 · ¥0.0050")
+  assert.equal(usageSummaryLines(ledger, "ja", DAY).today, "検索 0 · 画像 0 · 取得 1 · 空/失敗 0 · ¥0.0050")
 })
 
 function multiDayLedger() {

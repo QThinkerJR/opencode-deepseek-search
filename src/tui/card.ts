@@ -107,6 +107,34 @@ function bodyParts(line: string): BodyParts {
   }
 }
 
+/** Highlighted tokens inside empty-state onboarding lines. */
+const GUIDE_HIGHLIGHT = /(DEEPSEEK_API_KEY|platform\.deepseek\.com\/api_keys|platform\.deepseek\.com|deepseek\.com)/u
+
+function guideLineSpans(line: string, indent: string, theme: ResolvedTheme): Child[] {
+  const spans: Child[] = []
+  if (indent !== "") spans.push(element("span", { style: { fg: theme.text.faint } }, [indent]))
+  const numMatch = /^(\d+\.\s+)/u.exec(line)
+  let rest = line
+  if (numMatch) {
+    spans.push(element("span", { style: { fg: theme.text.faint } }, [numMatch[1]]))
+    rest = line.slice(numMatch[1].length)
+  }
+  const token = GUIDE_HIGHLIGHT.exec(rest)
+  if (!token || token.index === undefined) {
+    if (rest.length > 0) spans.push(element("span", { style: { fg: theme.text.muted } }, [rest]))
+    return spans
+  }
+  if (token.index > 0) {
+    spans.push(element("span", { style: { fg: theme.text.muted } }, [rest.slice(0, token.index)]))
+  }
+  spans.push(element("span", { style: { fg: theme.text.base } }, [token[0]]))
+  const tail = rest.slice(token.index + token[0].length)
+  if (tail.length > 0) {
+    spans.push(element("span", { style: { fg: theme.text.muted } }, [tail]))
+  }
+  return spans
+}
+
 export function sidebarCard(input: {
   readonly status: SearchStatus | undefined
   readonly error: string | undefined
@@ -223,6 +251,13 @@ export function sidebarCard(input: {
   // text is split into colored spans, so the label, the counters and the amount
   // each read at their own weight without a second row or a box per line.
   const body = rows.lines.map((line) => {
+    if (rows.kind === "missingKeyEmpty") {
+      return element(
+        "text",
+        { selectable: false, wrapMode: "none", width: "100%" },
+        guideLineSpans(line, indent, theme),
+      )
+    }
     const parts = bodyParts(line)
     const spans: Child[] = []
     if (indent !== "") spans.push(element("span", { style: { fg: theme.text.faint } }, [indent]))

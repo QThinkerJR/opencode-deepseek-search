@@ -18,6 +18,7 @@ import { plugin } from "./host.ts"
 import { renderPanel } from "./panel.ts"
 
 const ERROR_MAX = 80
+const API_KEYS_URL = "https://platform.deepseek.com/api_keys"
 
 const SCOPE_KEY: Readonly<Record<ResetPeriod, Key>> = {
   today: "usage.label.today",
@@ -30,6 +31,13 @@ export default plugin.defineWindow((ctx) => {
   const Layout = ctx.GetService("Layout")
   const Toast = ctx.GetService("Toast")
   const Dialog = ctx.GetService("Dialog")
+  const System = ctx.GetService("System")
+  const App = ctx.GetService("App")
+
+  const envCommand =
+    App.Platform === "windows"
+      ? '[Environment]::SetEnvironmentVariable("DEEPSEEK_API_KEY", "sk-...", "User")'
+      : 'export DEEPSEEK_API_KEY="sk-..."'
 
   const changed = ctx.CreateSignal()
   let status: SearchStatus | undefined
@@ -189,6 +197,14 @@ export default plugin.defineWindow((ctx) => {
           busy,
           resetOpen,
           language: language(),
+          envCommand,
+          onOpenKeys: () => {
+            System.OpenExternal(API_KEYS_URL)
+          },
+          onCopyEnv: () => {
+            System.CopyText(envCommand)
+            Toast.Show({ title: "DeepSeek", description: t(language(), "guide.copied") })
+          },
           onToggle: toggle,
           onRefresh: (force) => {
             void refresh(force)

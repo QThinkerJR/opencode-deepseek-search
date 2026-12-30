@@ -5,6 +5,7 @@ import { en, type Messages } from "../src/i18n/en.ts"
 import { ja } from "../src/i18n/ja.ts"
 import { zh } from "../src/i18n/zh.ts"
 import { format, messages, pack, resolveLanguage, t } from "../src/i18n/index.ts"
+import { textColumns } from "../src/status-view.ts"
 
 // The copy is a table, so the checks are structural: every locale has exactly
 // the English keys, every template's placeholders match, and each ladder is
@@ -33,6 +34,38 @@ test("every message has the same placeholders in every locale", () => {
     }
     // The parameter names themselves must exist on the English side too.
     for (const name of expected) assert.match(en[key], new RegExp(`\\{${name}\\}`))
+  }
+})
+
+test("desktop panel button labels stay compact in every locale", () => {
+  const actionKeys = [
+    "panel.label.on",
+    "panel.label.off",
+    "panel.label.warn",
+    "panel.label.error",
+    "panel.label.idle",
+    "panel.reset",
+  ] as const
+  const guideKeys = ["guide.openKeys", "guide.copyEnv", "guide.recheck"] as const
+  const periodKeys = ["usage.label.today", "usage.label.month", "usage.label.total"] as const
+  const helpKeys = ["panel.help.on", "panel.help.off", "panel.help.warn"] as const
+
+  for (const language of LOCALES) {
+    for (const key of actionKeys) {
+      const cols = textColumns(t(language, key))
+      assert.ok(cols <= 12, `${language} ${key} is ${cols} cols (> 12): ${t(language, key)}`)
+    }
+    for (const key of guideKeys) {
+      const cols = textColumns(t(language, key))
+      assert.ok(cols <= 16, `${language} ${key} is ${cols} cols (> 16): ${t(language, key)}`)
+    }
+    for (const key of periodKeys) {
+      const cols = textColumns(t(language, key))
+      assert.ok(cols <= 8, `${language} ${key} is ${cols} cols (> 8): ${t(language, key)}`)
+    }
+    for (const key of helpKeys) {
+      assert.ok(t(language, key).trim().length > 0, `${language} ${key} must be non-empty`)
+    }
   }
 })
 
@@ -65,6 +98,21 @@ test("each locale's hint ladder always names the environment variable", () => {
       `${language}: a hint lost the variable name`,
     )
     assert.ok(hints[0]?.includes("DEEPSEEK_API_KEY"), `${language}: the full hint must name the variable`)
+  }
+})
+
+test("each locale provides a three-row empty-key guide ladder naming the env var", () => {
+  for (const language of LOCALES) {
+    const lines = pack(language).emptyKeyGuideLines
+    assert.equal(lines.length, 3, `${language}: expected 3 guide rows`)
+    for (const ladder of lines) {
+      assert.ok(ladder.length >= 2, `${language}: each guide row needs fallback rungs`)
+    }
+    assert.ok(
+      lines[0]?.every((item) => item.includes("DEEPSEEK_API_KEY") || item.includes("KEY")),
+      `${language}: first guide row must always reference DEEPSEEK_API_KEY or KEY`,
+    )
+    assert.ok(lines[0]?.[0]?.includes("DEEPSEEK_API_KEY"), `${language}: full first row names DEEPSEEK_API_KEY`)
   }
 })
 

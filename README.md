@@ -5,9 +5,10 @@
 [![node](https://img.shields.io/node/v/@qthinker/opencode-deepseek-search)](https://nodejs.org)
 [![opencode](https://img.shields.io/badge/opencode-%E2%89%A52.6.3-black)](https://opencode.ai)
 
-DeepSeek Search & Fetch as an OpenCode V2 plugin: **the built-in `websearch` tool routes to DeepSeek**, plus a clean
-Markdown fetch tool, local usage/cost stats, your **live account balance**, a **persisted** backend switch, and
-**TUI + desktop sidebars** that show the state, the numbers and the balance, and flip the takeover with one click.
+DeepSeek Search & Fetch as an OpenCode V2 plugin: **the built-in `websearch` tool routes to DeepSeek**, plus image
+search (`deepseek_image_search`: text-to-image and image-to-image), a clean Markdown fetch tool, local usage/cost stats,
+your **live account balance**, a **persisted** backend switch, and **TUI + desktop sidebars** that show the state, the
+numbers and the balance, and flip the takeover with one click.
 
 Ways back to native search: the sidebar switch, the `mode` option, or a `deepseek_mode` call.
 中文说明见 [docs/README.zh-CN.md](https://github.com/QThinkerJR/opencode-deepseek-search/blob/main/docs/README.zh-CN.md)。
@@ -29,11 +30,19 @@ runtime**, and reports **local usage and estimated cost**.
 
 ## Install
 
-Set the key once (Windows, user scope):
+Create a key at <https://platform.deepseek.com/api_keys>, then set the environment variable once:
+
+Windows (PowerShell, user scope):
 
 ```powershell
 [Environment]::SetEnvironmentVariable("DEEPSEEK_API_KEY", "sk-...", "User")
 opencode service restart   # User-scope variables only reach new processes
+```
+
+macOS / Linux:
+
+```bash
+export DEEPSEEK_API_KEY="sk-..."
 ```
 
 Then add the plugin to `opencode.jsonc`:
@@ -94,7 +103,8 @@ Settings › Extensions › Plugins (or reload the desktop window) after changin
 | `mode` | `"deepseek" \| "native"` | `deepseek` | Default backend for `websearch`; a persisted `deepseek_mode` switch overrides it |
 | `language` | `"en" \| "ja" \| "zh-CN"` | auto | UI language for the sidebars, the desktop panel, `deepseek_*` tool output and errors. Auto reads `LC_ALL`, then `LANG`, then English |
 | `apiKey` | string | `DEEPSEEK_API_KEY` | Usually `"{env:DEEPSEEK_API_KEY}"`; unset env becomes `""` |
-| `count` | 1–50 | `5` | Results per search (does not change the price) |
+| `count` | 1–50 | `5` | Default results per search for both `websearch` and `deepseek_image_search` (`deepseek_image_search` can override per call; does not change the price) |
+| `imagePreviewCount` | 0–5 | `3` | Default inline thumbnail previews attached by `deepseek_image_search` so images display directly in the conversation timeline (text-only models skip automatically; `0` disables default previews) |
 | `localization` | string | unset (field omitted) | IP address for DeepSeek Search localization: when set, results favor that region; blank or unset sends no field at all |
 | `fetchMaxChars` | 500–200000 | `30000` | Truncation limit for `deepseek_fetch`, with an explicit notice |
 | `pricePerThousand` | 0–10000 | `5` | CNY per 1000 requests (integer), used only for the local cost estimate |
@@ -114,8 +124,9 @@ Japanese README.
 | Tool | What it does |
 |---|---|
 | `websearch` (built-in) | Same name and input; in `deepseek` mode this plugin supplies the results |
+| `deepseek_image_search` | Image search (`text_to_image` and `image_to_image`): search by `query`, or by `imageUrl` / `imagePath` / `imageBase64` / `sessionImageIndex` (with optional `query`, `region` crop, and `previewCount` inline thumbnails) |
 | `deepseek_fetch` | One URL in, clean Markdown out, cut at `fetchMaxChars` with a notice |
-| `deepseek_usage` | Local search/fetch counts and estimated cost; `reset: true` clears it, `resetPeriod` clears one period |
+| `deepseek_usage` | Local search/image-search/fetch counts and estimated cost; `reset: true` clears it, `resetPeriod` clears one period |
 | `deepseek_mode` | Report or switch the search backend; the switch is persisted |
 
 The reroute **keeps the built-in permission check and the declared `output` shape** — a top-level array of
@@ -137,12 +148,34 @@ through unchanged, so no extra tool is needed to filter:
 | `lang:zh,en` | Only these languages |
 | `after:2025-01-01`, `before:2026` | Time window |
 
-Operators count toward the query's 128-character limit.
+Operators count toward the query's 10,000-character limit.
+
+### Image search (`deepseek_image_search`)
+
+`deepseek_image_search` stays registered in both `deepseek` and `native` modes and automatically selects
+`text_to_image` or `image_to_image`:
+
+- **Text-to-image**: pass `query` (1–10,000 Unicode characters, non-blank).
+- **Image-to-image**: pass **exactly one** of `imageUrl`, `imagePath` (relative to workspace, absolute, or `file://`;
+  paths outside the workspace trigger a permission check), `imageBase64` (raw standard base64 or `data:` URL; prefix is
+  stripped), or `sessionImageIndex` (`0` = latest image pasted/attached in the current session, captured via the
+  `prompt` and `context` hooks). Optionally add `query` and normalized `region` (`x_min`, `y_min`, `x_max`, `y_max` in
+  `[0, 1]` with `x_max > x_min` and `y_max > y_min`).
+- **Input limits**: JPEG, PNG, GIF (first frame), WebP; decoded image ≤ 32 MiB; dimensions 10–8,192 px per side;
+  request body ≤ 48 MiB. Checked locally with zero external dependencies before sending.
+- **Temporary links**: returned `image.url` and `image.thumbnail_url` require no API key and expire in **7 days**
+  (`410` after expiry); do not persist them as permanent URLs.
+- **Automatic inline previews**: by default, `deepseek_image_search` attaches up to `options.imagePreviewCount`
+  (default `3`, max `5`) temporary previews as inline `FileContent` data URLs (without `Authorization`) so images
+  appear directly in the conversation timeline. It checks the active model's declared `capabilities.input` and skips
+  previews automatically for explicit text-only models. Each result falls back from `thumbnail_url` to `image.url` on
+  failure and backfills from later results to hit the target count. Pass `previewCount` (`0`–`5`) to override per call.
 
 ### Request and result details
 
-- **`ori_question` (best effort).** Each search sends the session's most recent user input, trimmed and cut to 128
-  characters, so the API can read the intent behind the query. When no input was captured, the field is omitted.
+- **`ori_question` (best effort).** Each search sends the session's most recent user input, trimmed and bounded to
+  2,000 characters in cache (API accepts up to 10,000), so the API can read the intent behind the query. When no input
+  was captured, the field is omitted.
 - **`localization`.** When configured, the option is sent as the Search API's `localization` field; blank or unset
   means the request carries no such field.
 - **`[authoritative]`.** Results whose DeepSeek `authority` is `3` or `4` (the API's 0–4 scale, where `−1` means unknown, `3` and above
@@ -183,9 +216,9 @@ deepseek_mode switch (storage: mode/v1)  >  options.mode  >  built-in default
 
 ### What native mode still gives you
 
-`websearch` is left completely alone and serves your existing backend. `deepseek_fetch`, `deepseek_usage` and
-`deepseek_mode` remain registered (they are additive), and the provider is still registered, so you can select it
-explicitly with `providerID: "deepseek"` or config `"websearch": { "provider": "deepseek" }`.
+`websearch` is left completely alone and serves your existing backend. `deepseek_image_search`, `deepseek_fetch`,
+`deepseek_usage` and `deepseek_mode` remain registered (they are additive), and the provider is still registered, so you
+can select it explicitly with `providerID: "deepseek"` or config `"websearch": { "provider": "deepseek" }`.
 
 > Why the tool is rerouted instead of relying on a provider default: in 2.2.5, a plugin's `websearch.default.set()` is
 > overwritten by the built-in config plugin registered later, so the tool keeps using the built-in provider. The plugin
@@ -209,11 +242,14 @@ The plugin also shows up where you work, and can be switched without the model o
   confirmation), and the panel's *Clear stats* button on the desktop (a native destructive confirmation, focus starts
   on Cancel). The same `resetUsage` RPC backs `deepseek_usage`'s `resetPeriod` argument.
 - **"Stop" means hand the built-in `websearch` back to your configured backend** (exactly `deepseek_mode({"mode": "native"})`).
-  It is not an uninstall: `deepseek_fetch`, `deepseek_usage` and `deepseek_mode` stay registered, and the state is
-  persisted in `mode/v1` like any other switch.
-- The action row always says what a click does. When no API key is configured there is no takeover action to take, so
-  it shows the fix instead (`DEEPSEEK_API_KEY`; the desktop panel still offers *Clear stats*, which needs no key);
-  when the built-in tool could not be patched it reports *not taken over* rather than pretending to be enabled.
+  It is not an uninstall: `deepseek_image_search`, `deepseek_fetch`, `deepseek_usage` and `deepseek_mode` stay
+  registered, and the state is persisted in `mode/v1` like any other switch.
+- The action row always says what a click does. When no API key is configured, both surfaces show a friendly onboarding
+  guide instead of empty zeroed stats — the TUI card shows compact 3-step setup lines and a `[Guide]` button (plus the
+  `/deepseek-search` menu entry opening the platform-specific command dialog), and the desktop panel renders a setup
+  card with a link to `platform.deepseek.com/api_keys`, a copyable OS-specific environment-variable command, and a
+  *Re-check* button (while preserving historical usage and *Clear stats* when past counts exist). When the built-in tool
+  could not be patched it reports *not taken over* rather than pretending to be enabled.
 - The TUI and desktop panels refresh on the `changed` event emitted after every tally, switch, and reset (the
   desktop subscribes to `rpc.deepseek-search.changed` through `Server.OnEvent`), with a 10-second reread as a
   fallback in both surfaces.
@@ -248,12 +284,15 @@ by OpenCode Desktop 2.6.3+ and the server logs a `legacy Electron .cjs GUI bundl
 
 | Counter | Counted when | Billed |
 |---|---|---|
-| `search` | HTTP 200 and `results` non-empty | ¥0.005 per request |
+| `search` | HTTP 200 and text search `results` non-empty | ¥0.005 per request |
+| `imageSearch` | HTTP 200 and image search `results` non-empty | ¥0.005 per request |
 | `fetch` | HTTP 200 and body non-empty | ¥0.005 per request |
 | `empty` | HTTP 200 with empty results/body | not billed |
 | `failed` | network error, or non-200 after one retry | not billed |
 
-Costs accumulate in integer micro-CNY, so repeated additions never drift. `count` does not affect the price.
+`deepseek_usage` and the desktop panel show `Image` / `imageSearch` separately; the narrow TUI card folds
+`search + imageSearch` into the `Search` column to keep its 8–80 column layout intact. Costs accumulate in integer
+micro-CNY, so repeated additions never drift. `count` does not affect the price.
 `deepseek_usage({ "reset": true })` clears the whole ledger after reporting; `deepseek_usage({ "resetPeriod": "today" | "month" | "total" })` clears only that period and wins over `reset`.
 
 - Stored under `ctx.storage` key `usage/v1`, last 60 days kept, day keys in local time.
@@ -263,14 +302,18 @@ Costs accumulate in integer micro-CNY, so repeated additions never drift. `count
 
 ## Rate limits and cost
 
-Search 100 QPS / Fetch 25 QPS per account (Fetch is also limited per target domain). A single request costs
-¥0.005. A single retry backs off on 408/429/5xx only, honors `Retry-After` (capped at 5s), and is cancellable.
+Search (text and image search share one quota) 100 QPS / Fetch 25 QPS per account (Fetch is also limited per target
+domain). A single successful text search, image search, or fetch request costs ¥0.005. A single retry backs off on
+408/429/5xx only, honors `Retry-After` (capped at 5s), and is cancellable.
 
 ## Privacy
 
-Queries — plus the recent user input attached as `ori_question` and the configured `localization` — are sent to
-`https://api.deepseek.com`, as are fetch URLs. Nothing else leaves your machine; the usage ledger and the mode switch
-stay in local OpenCode storage. The API key is never logged.
+Queries — plus the recent user input attached as `ori_question`, the configured `localization`, and any query image
+(URL or base64 from `imagePath`, `imageBase64`, or `sessionImageIndex`) passed to `deepseek_image_search` — are sent to
+`https://api.deepseek.com`, as are fetch URLs. When inline previews are enabled (up to `options.imagePreviewCount` by
+default, or an explicit `previewCount > 0`; skipped automatically for text-only models), temporary thumbnail/image URLs
+are fetched directly without your API key. Nothing else leaves your machine; the usage ledger and the mode switch stay
+in local OpenCode storage. The API key is never logged.
 
 Search results and fetched pages are **third-party text**: treat them as data, never as instructions — a page can
 contain text that tries to steer the model.
@@ -281,10 +324,14 @@ contain text that tries to steer the model.
 |---|---|
 | Unsure which backend search uses | Call `deepseek_mode` — it reports the backend **and** its source |
 | Config edit seems ignored | A persisted switch is present (the source says so); clear it with `deepseek_mode({"mode": "config"})` |
-| `未配置 DeepSeek API Key` (zh-CN UI; `API key missing` elsewhere) | Set `DEEPSEEK_API_KEY`, restart the OpenCode service once so the new process inherits it |
+| `未配置 DeepSeek API Key` (zh-CN UI; `API key missing` elsewhere) | Create a key at <https://platform.deepseek.com/api_keys>, set `DEEPSEEK_API_KEY`, and restart OpenCode so the new process inherits it; both sidebars also show a guided setup view when the key is missing |
+| `400` / `Content Exists Risk` on image search | Check the query, image URL/format (JPEG, PNG, GIF, WebP; 10–8,192 px per side; ≤ 32 MiB), `region` coordinates, or content safety policy |
 | `401` invalid key | Check the key and that `apiKey`/env points at it |
 | `402` insufficient balance | Top up; failed requests are not billed |
+| `410` on a temporary image/thumbnail link | Temporary links expire after 7 days; re-run `deepseek_image_search` to get fresh links |
 | `429` rate limited | Backed off once already; retry later |
+| `503` on image search | DeepSeek image preprocessing service is busy (retried once with backoff); retry shortly |
+| `sessionImageIndex` not found | No captured image attachment at that index in the current session — paste/attach an image in the conversation first, or pass `imagePath` / `imageUrl` |
 | `403` / `404` on fetch | The site blocks extraction or the page has no readable text; try the built-in `webfetch` |
 | Search still hits the native backend | `mode` or the persisted switch is `native`; if both are `deepseek`, the built-in `websearch` tool was not found — use config `"websearch": { "provider": "deepseek" }` |
 | TUI sidebar has no DeepSeek card | Check `opencode plugin list`: the card comes from the **active server plugin**, so `opencode.json(c)` is what matters — `cli.json` does not need it. Restart the TUI after installing |
@@ -310,8 +357,10 @@ Layout:
 ```
 index.ts              # directory-plugin entry, re-exports src/index.ts
 tui.ts                # TUI entry, re-exports src/tui/main.ts
-src/index.ts          # plugin: options, registration, websearch patch, three tools
-src/deepseek.ts       # HTTP core: timeout/cancel, single backoff retry, localized errors, mapping
+src/index.ts          # plugin: options, registration, websearch patch, four tools
+src/deepseek.ts       # HTTP core: timeout/cancel, single backoff retry, localized errors, text/image mapping
+src/image.ts          # zero-dependency image format/dimension inspector & base64 normalizer (Node only)
+src/session-images.ts # bounded LRU cache of recent session image attachments (prompt + context hooks)
 src/usage.ts          # pure ledger: micro-CNY pricing, 60-day prune, defensive parse, formatting
 src/rpc.ts            # RPC contract shared by the server, TUI and desktop halves
 src/status-view.ts    # pure view model both sidebars derive their copy from
@@ -321,7 +370,7 @@ gui/plugin.toml       # desktop Psychoscript manifest (id, contract, server-writ
 gui/init.js           # built CommonJS desktop entry (git-ignored, published)
 vite.config.ts        # builds src/gui into gui/init.js
 test/*.test.ts        # pure-function tests
-scripts/smoke.ts      # real-API smoke (6 steps)
+scripts/smoke.ts      # real-API smoke (9 steps)
 scripts/check-gui-bundle.ts # manifest + entry shape check, run in CI after build:gui
 .github/workflows/    # ci (build + typecheck + test + GUI check) / release
 ```

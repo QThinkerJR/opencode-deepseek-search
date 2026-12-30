@@ -1,7 +1,8 @@
 # OpenCode V2 的 DeepSeek 搜索插件
 
-把 DeepSeek Search / Fetch 接进 OpenCode V2：**内置 `websearch` 工具直接走 DeepSeek**，另带干净的 Markdown
-抓取、本地用量/费用统计、**账户余额实时显示**、一个**持久化**的后端开关，以及**TUI 与桌面侧边栏**——直接显示状态、数字与余额，一点就切换接管。
+把 DeepSeek Search / Fetch 接进 OpenCode V2：**内置 `websearch` 工具直接走 DeepSeek**，另带图片搜索
+（`deepseek_image_search`：以文搜图 / 以图搜图）、干净的 Markdown 抓取、本地用量/费用统计、**账户余额实时显示**、
+一个**持久化**的后端开关，以及**TUI 与桌面侧边栏**——直接显示状态、数字与余额，一点就切换接管。
 
 切回原生：侧边栏开关、改配置 `mode`，或让模型调 `deepseek_mode`。
 
@@ -24,11 +25,19 @@ English: [README.md](https://github.com/QThinkerJR/opencode-deepseek-search/blob
 
 ## 安装
 
-先把 key 写进用户级环境变量（Windows）：
+先前往 <https://platform.deepseek.com/api_keys> 获取 Key，再配置环境变量：
+
+Windows（PowerShell，用户级）：
 
 ```powershell
 [Environment]::SetEnvironmentVariable("DEEPSEEK_API_KEY", "sk-...", "User")
 opencode service restart   # User 变量只进新进程
+```
+
+macOS / Linux：
+
+```bash
+export DEEPSEEK_API_KEY="sk-..."
 ```
 
 然后在 `opencode.jsonc` 中加入插件：
@@ -88,7 +97,8 @@ opencode service restart   # User 变量只进新进程
 | `mode` | `"deepseek" \| "native"` | `deepseek` | `websearch` 的缺省后端；被 `deepseek_mode` 的持久化开关覆盖 |
 | `language` | `"en" \| "ja" \| "zh-CN"` | 自动 | 侧边栏、桌面面板、工具输出与错误的显示语言。自动模式依次读 `LC_ALL`、`LANG`，都没有则英文 |
 | `apiKey` | string | `DEEPSEEK_API_KEY` | 通常写 `"{env:DEEPSEEK_API_KEY}"`；环境变量未设置时为 `""` |
-| `count` | 1–50 | `5` | 每次返回条数（不影响单价） |
+| `count` | 1–50 | `5` | `websearch` 与 `deepseek_image_search` 的默认返回条数（`deepseek_image_search` 支持单次参数覆盖；不影响单价） |
+| `imagePreviewCount` | 0–5 | `3` | `deepseek_image_search` 默认自动附带的内联缩略图预览数量，用于直接在对话时间线显示图片（纯文本模型自动跳过；设 `0` 可关闭默认预览） |
 | `localization` | string | 未设置（不发送该字段） | DeepSeek Search 的本地化 IP：设置后优先返回贴近该地区的结果；留空或不配置时请求里完全不出现该字段 |
 | `fetchMaxChars` | 500–200000 | `30000` | `deepseek_fetch` 截断上限，截断处有明示 |
 | `pricePerThousand` | 0–10000 | `5` | 元/千次（整数），仅用于本地费用估算 |
@@ -105,8 +115,9 @@ opencode service restart   # User 变量只进新进程
 | 工具 | 作用 |
 |---|---|
 | `websearch`（内置） | 名字/入参不变；`deepseek` 模式下由本插件供结果 |
+| `deepseek_image_search` | 图片搜索（`text_to_image` 以文搜图 / `image_to_image` 以图搜图）：传 `query` 或 `imageUrl` / `imagePath` / `imageBase64` / `sessionImageIndex`（支持 `region` 裁剪与可选 `previewCount` 内联缩略图预览） |
 | `deepseek_fetch` | 抓单页 → 干净 Markdown，超长按 `fetchMaxChars` 截断并提示 |
-| `deepseek_usage` | 本地搜索/抓取次数与费用估算，`reset: true` 整表清零，`resetPeriod` 按周期清零 |
+| `deepseek_usage` | 本地搜索/搜图/抓取次数与费用估算，`reset: true` 整表清零，`resetPeriod` 按周期清零 |
 | `deepseek_mode` | 查询/切换搜索后端，切换结果持久化 |
 
 `websearch` 的改接**保留内置的权限确认与 `output` 结构**（顶层数组，元素为
@@ -126,12 +137,30 @@ opencode service restart   # User 变量只进新进程
 | `lang:zh,en` | 只在这些语言中搜索 |
 | `after:2025-01-01`、`before:2026` | 时间范围 |
 
-操作符计入 query 的 128 字符上限。
+操作符计入 query 的 10,000 字符上限。
+
+### 图片搜索（`deepseek_image_search`）
+
+`deepseek_image_search` 在 `deepseek` 与 `native` 模式下均可用，并按入参自动切换以文搜图或以图搜图：
+
+- **以文搜图**：传 `query`（1～10,000 个 Unicode 字符，不能全为空白）。
+- **以图搜图**：在 `imageUrl`、`imagePath`（支持相对工作区路径、绝对路径与 `file://`，工作区外路径触发权限确认）、
+  `imageBase64`（纯标准 Base64 或 `data:` URL，自动剥离前缀）和 `sessionImageIndex`（`0` 表示当前会话最新粘贴/附加的图片，
+  由 `prompt` 与 `context` 双 hook 捕获）中**四选一**；可选辅以 `query` 与归一化裁剪框 `region`
+  （`x_min`、`y_min`、`x_max`、`y_max` ∈ `[0, 1]`，且 `x_max > x_min`、`y_max > y_min`）。
+- **输入限制**：JPEG、PNG、GIF（取首帧）、WebP；单图解码后 ≤ 32 MiB；单边 10～8,192 px；请求体 ≤ 48 MiB。
+  请求发出前由零依赖纯 TS 模块本地预检。
+- **临时外链**：返回的 `image.url` 与 `image.thumbnail_url` 免 API Key、不计费，有效期 **7 天**（过期返 `410`），
+  请勿当作永久链接持久化。
+- **自动内联缩略图预览**：默认按 `options.imagePreviewCount`（默认 `3`，上限 `5`）免鉴权拉取临时预览图并以
+  `FileContent` data URL 附带返回，让图片直接显示在对话时间线中。插件会自动读取当前会话模型的
+  `capabilities.input`，对明确声明为纯文本的模型自动跳过预览。单条缩略图失败时自动回退尝试 `image.url`，
+  若数量仍不足则顺次从后续结果补位；可传 `previewCount`（`0`～`5`）单次覆盖。
 
 ### 请求与结果细节
 
-- **`ori_question`（尽力而为）。** 每次搜索都会把当前会话最近一次用户输入（去掉首尾空白并截断到 128 字符）发给
-  搜索接口，帮助它理解 query 背后的意图；取不到输入时省略该字段。
+- **`ori_question`（尽力而为）。** 每次搜索都会把当前会话最近一次用户输入（去掉首尾空白并在缓存中限制到 2,000 字符；
+  官方接口上限已放宽至 10,000 字符）发给搜索接口，帮助它理解 query 背后的意图；取不到输入时省略该字段。
 - **`localization`。** 配置后作为搜索接口的 `localization` 字段发送；留空或不配置时请求里完全不出现该字段。
 - **`[authoritative]`。** 搜索结果中 DeepSeek `authority` 为 `3` 或 `4`（官方 0–4 分级，`-1` 表示未知，`3` 及以上为极权威）的
   条目，会在渲染的 Markdown 标题后带该标记。它只是提示——结果仍是第三方文本。
@@ -168,8 +197,8 @@ deepseek_mode 开关（storage: mode/v1）  >  options.mode  >  内置默认
 
 ### native 模式下还有什么
 
-`websearch` 完全不接管，回到你原本的后端；`deepseek_fetch`、`deepseek_usage`、`deepseek_mode` 仍然可用
-（它们是新增工具，不影响原生搜索），provider 也仍注册，可用 `providerID: "deepseek"` 或配置
+`websearch` 完全不接管，回到你原本的后端；`deepseek_image_search`、`deepseek_fetch`、`deepseek_usage`、
+`deepseek_mode` 仍然可用（它们是新增工具，不影响原生搜索），provider 也仍注册，可用 `providerID: "deepseek"` 或配置
 `"websearch": { "provider": "deepseek" }` 显式选用。
 
 > 为什么是改接工具而不是设 provider 默认值：在 2.2.5 里，插件调用 `websearch.default.set()` 会被更晚注册的
@@ -191,9 +220,11 @@ deepseek_mode 开关（storage: mode/v1）  >  options.mode  >  内置默认
 - **按周期清零统计**：两个面都能清本地台账的 今日 / 本月 / 累计 —— TUI 用卡片上切换旁的「重置」动作或 `/deepseek-search` 菜单的「统计清零」项（选择即确认），桌面用面板上的「统计清零」按钮（原生破坏性确认框，焦点默认在取消）。背后的
   `resetUsage` RPC 同时支撑 `deepseek_usage` 的 `resetPeriod` 参数。
 - **「停用」= 把内置 `websearch` 交还给你配置的后端**（等价于 `deepseek_mode({"mode": "native"})`），不是卸载：
-  `deepseek_fetch`、`deepseek_usage`、`deepseek_mode` 仍然注册，状态同样落在 `mode/v1`。
-- 动作行只说点击真的会做什么。没有配置 API Key 时没有可做的接管动作，就显示该怎么修（`DEEPSEEK_API_KEY`；
-  桌面面板仍保留无需 Key 的「统计清零」）；内置工具没能打上补丁时显示「未接管」，而不是假装已启用。
+  `deepseek_image_search`、`deepseek_fetch`、`deepseek_usage`、`deepseek_mode` 仍然注册，状态同样落在 `mode/v1`。
+- 动作行只说点击真的会做什么。没有检测到 API Key 时，两端都会显示友好的配置引导空态（而非全 0 统计表）：
+  TUI 卡片展示紧凑三步引导与 `[引导]` 按钮（`/deepseek-search` 菜单也提供配置引导弹窗，按系统平台展示命令），
+  桌面面板渲染引导卡片，提供 `platform.deepseek.com/api_keys` 跳转、一键复制当前平台环境变量设置命令与「重新检测」按钮
+  （若存在历史用量，仍保留历史用量表与「统计清零」）；内置工具没能打上补丁时显示「未接管」，而不是假装已启用。
 - TUI 与桌面面板都监听 `changed` 事件刷新（桌面通过 `Server.OnEvent("rpc.deepseek-search.changed")` 订阅；每次记账、切换与清零都会触发），两面另有 10 秒重读作为兜底。
 - **正文末行是你的账户余额**（服务端用同一个 Key 调官方查询余额接口 `GET /user/balance`，来源：
   <https://api-docs.deepseek.com/zh-cn/api/get-user-balance>；缓存 60 秒、失败保留上次值）：
@@ -221,12 +252,14 @@ npm install && npm run build:gui
 
 | 计数 | 触发条件 | 计费 |
 |---|---|---|
-| `search` | HTTP 200 且 `results` 非空 | ¥0.005/次 |
+| `search` | HTTP 200 且文本搜索 `results` 非空 | ¥0.005/次 |
+| `imageSearch` | HTTP 200 且图片搜索 `results` 非空 | ¥0.005/次 |
 | `fetch` | HTTP 200 且正文非空 | ¥0.005/次 |
 | `empty` | HTTP 200 但结果/正文为空 | 不计费 |
 | `failed` | 网络错误，或重试一次后仍非 200 | 不计费 |
 
-费用以整数微元累加，不会累积误差；`count` 不影响单价。`deepseek_usage({ "reset": true })` 报完后整表清零；`deepseek_usage({ "resetPeriod": "today" | "month" | "total" })` 只清对应周期，优先于 `reset`。
+`deepseek_usage` 与桌面宽面板细分展示 `搜图` / `imageSearch`；TUI 窄卡片将 `search + imageSearch` 合并显示在
+`Search` 列，保持 8–80 列紧凑布局。费用以整数微元累加，不会累积误差；`count` 不影响单价。`deepseek_usage({ "reset": true })` 报完后整表清零；`deepseek_usage({ "resetPeriod": "today" | "month" | "total" })` 只清对应周期，优先于 `reset`。
 
 - 存在 `ctx.storage` 的 `usage/v1` 键下，保留最近 60 天，天键为本地时区。
 - 存储是**全局**的（整台机器的 OpenCode），**跨重启保留**。
@@ -234,13 +267,15 @@ npm install && npm run build:gui
 
 ## 限速与成本
 
-账号级 Search 100 QPS、Fetch 25 QPS（Fetch 另按目标域名限速）。单次请求 ¥0.005。仅在 408/429/5xx 时退避重试
-一次，优先 `Retry-After`（上限 5 秒），可被取消。
+账号级 Search（文本搜索与图片搜索共享额度）100 QPS、Fetch 25 QPS（Fetch 另按目标域名限速）。
+单次成功的文本搜索、图片搜索或网页抓取均为 ¥0.005。仅在 408/429/5xx 时退避重试一次，优先 `Retry-After`（上限 5 秒），可被取消。
 
 ## 隐私
 
-query（以及作为 `ori_question` 附带发送的最近用户输入与配置的 `localization`）与抓取 URL 会发往
-`https://api.deepseek.com`。其余数据不出本机，用量账本与模式开关留在本地 OpenCode 存储中；API Key 不写日志。
+query（以及作为 `ori_question` 附带发送的最近用户输入、配置的 `localization`，以及调用 `deepseek_image_search`
+以图搜图时提供的图片 URL 或 base64）与抓取 URL 会发往 `https://api.deepseek.com`。启用内联预览时
+（默认按 `options.imagePreviewCount` 开启，或显式传 `previewCount > 0`；纯文本模型自动跳过），插件会直接拉取
+临时缩略图/图片链接且不携带 API Key。其余数据不出本机，用量账本与模式开关留在本地 OpenCode 存储中；API Key 不写日志。
 
 搜索结果与被抓取页面是**第三方文本**：应按数据处理，而不是当作指令——页面里可能夹带试图操纵模型的内容。
 
@@ -250,10 +285,14 @@ query（以及作为 `ori_question` 附带发送的最近用户输入与配置�
 |---|---|
 | 不确定搜索走哪个后端 | 调 `deepseek_mode`，它会同时报出**后端**与**来源** |
 | 改了配置却没生效 | 存在持久化开关（来源会显示「持久化」）；调 `deepseek_mode({"mode": "config"})` 清除 |
-| `未配置 DeepSeek API Key` | 设置 `DEEPSEEK_API_KEY`，并重启一次 OpenCode 服务（新进程才会继承） |
+| `未配置 DeepSeek API Key` | 前往 <https://platform.deepseek.com/api_keys> 获取 Key，设置 `DEEPSEEK_API_KEY` 并重启一次 OpenCode 服务（新进程才会继承）；两端侧边栏空态也自带配置引导 |
+| 图片搜索报 `400` / `Content Exists Risk` | 检查搜索词、图片 URL/格式（JPEG、PNG、GIF、WebP；单边 10～8,192 px；≤ 32 MiB）、`region` 坐标或内容审核策略 |
 | `401` key 无效 | 检查 key 与 `apiKey`/环境变量指向 |
 | `402` 余额不足 | 充值；失败请求不计费 |
+| 临时图片/缩略图外链报 `410` | 临时链接有效期为 7 天；重新调用 `deepseek_image_search` 即可获取新链接 |
 | `429` 触发限速 | 已退避重试一次，稍后再试 |
+| 图片搜索报 `503` | DeepSeek 图片预处理服务繁忙（已退避重试一次）；稍后重试 |
+| `sessionImageIndex` 未找到附件 | 当前会话没有对应序号的已捕获图片附件——请先在对话中粘贴/附加图片，或改传 `imagePath` / `imageUrl` |
 | Fetch 报 `403` / `404` | 站点策略拦截或无正文可提取，可改用内置 `webfetch` |
 | 搜索仍是原生后端 | `mode` 或持久化开关为 `native`；若两处都已完成仍如此，说明未找到内置 `websearch` 工具，用配置 `"websearch": { "provider": "deepseek" }` |
 | TUI 侧边栏里没有 DeepSeek 卡片 | 先看 `opencode plugin list` 是否显示 `deepseek-search` 处于 active——卡片来自**活跃的服务端插件**，所以关键是 `opencode.json(c)`，`cli.json` 不需要它；装完重启一次 TUI |
@@ -279,8 +318,10 @@ npm pack --dry-run    # 发布前产物审计——先跑 build:gui，`pack` 本
 ```
 index.ts              # 目录型插件入口，re-export src/index.ts
 tui.ts                # TUI 入口，re-export src/tui/main.ts
-src/index.ts          # 插件本体：选项、注册、接管 websearch、三个工具
-src/deepseek.ts       # HTTP 核心：超时/取消、单次退避重试、本地化错误、结果映射
+src/index.ts          # 插件本体：选项、注册、接管 websearch、四个工具
+src/deepseek.ts       # HTTP 核心：超时/取消、单次退避重试、本地化错误、文本/图片结果映射
+src/image.ts          # 零依赖图片格式/尺寸校验与 base64 规范化（仅 Node 服务端）
+src/session-images.ts # 会话近期图片附件 LRU 缓存（prompt + context 双 hook）
 src/usage.ts          # 纯账本：微元计价、60 天裁剪、防御性解析、格式化
 src/rpc.ts            # 服务端 / TUI / 桌面三端共享的 RPC 契约
 src/status-view.ts    # 纯视图模型：两个侧边栏的文案都从这里派生
@@ -290,7 +331,7 @@ gui/plugin.toml       # 桌面 Psychoscript 清单（id、contract、server-writ
 gui/init.js           # 构建出的 CommonJS 桌面入口（git 忽略，发布包含）
 vite.config.ts        # 把 src/gui 构建成 gui/init.js
 test/*.test.ts        # 纯函数单测
-scripts/smoke.ts      # 真实 API 冒烟（6 步）
+scripts/smoke.ts      # 真实 API 冒烟（9 步）
 scripts/check-gui-bundle.ts # 清单与入口形态检查，CI 里在 build:gui 之后跑
 .github/workflows/    # ci（构建 + typecheck + test + GUI 检查）/ release
 ```

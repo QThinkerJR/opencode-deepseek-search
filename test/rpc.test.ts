@@ -87,8 +87,24 @@ test("status output schema carries optional structured counts", () => {
     const bucket = counts.properties[period]
     assert.deepEqual(bucket.required, ["search", "fetch", "empty", "failed", "costMicro"])
     assert.equal(bucket.additionalProperties, false)
+    assert.equal(bucket.properties.imageSearch.type, "integer")
     for (const field of bucket.required) assert.equal(bucket.properties[field].type, "integer")
   }
+})
+
+test("readStatus accepts optional imageSearch and drops malformed counts when imageSearch is invalid", () => {
+  const bucketWithImage = { ...COUNTS, imageSearch: 4 }
+  const withImage = {
+    ...STATUS,
+    counts: { today: bucketWithImage, month: bucketWithImage, total: bucketWithImage },
+  }
+  assert.deepEqual(readStatus(withImage), withImage)
+
+  const badImage = { ...COUNTS, imageSearch: -1 }
+  assert.deepEqual(
+    readStatus({ ...STATUS, counts: { today: COUNTS, month: badImage, total: COUNTS } }),
+    STATUS,
+  )
 })
 
 test("status output schema carries language as an optional field", () => {

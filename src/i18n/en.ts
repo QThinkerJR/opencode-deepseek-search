@@ -27,15 +27,19 @@ export const en = {
   "action.release": "Release",
   "action.retry": "Retry",
   "action.reset": "Reset",
+  "action.guide": "Guide",
 
   // ---------- desktop panel ----------
   "panel.tooltip.refresh": "Refresh usage",
   "panel.loading": "Reading usage…",
-  "panel.label.on": "Disable (release to native search)",
-  "panel.label.off": "Enable (take over with DeepSeek)",
-  "panel.label.warn": "Release to native search",
+  "panel.label.on": "Disable",
+  "panel.label.off": "Enable",
+  "panel.label.warn": "Release",
   "panel.label.error": "Retry",
   "panel.label.idle": "Retry",
+  "panel.help.on": "Release built-in websearch to native search",
+  "panel.help.off": "Take over built-in websearch with DeepSeek",
+  "panel.help.warn": "Release built-in websearch to native search",
   "panel.reset": "Clear stats",
   "panel.resetTitle": "Clear {scope} stats?",
   "panel.resetDesc": "Local stats on this machine only. This cannot be undone.",
@@ -56,6 +60,8 @@ export const en = {
   "dialog.disableDesc": "Return the built-in websearch to the host",
   "dialog.refresh": "Refresh",
   "dialog.refreshDesc": "Re-read status and usage",
+  "dialog.guide": "API key setup guide",
+  "dialog.guideDesc": "How to configure DEEPSEEK_API_KEY",
   "dialog.reset": "Clear stats",
   "dialog.resetDesc": "Clear local usage stats by period",
   "dialog.resetScope": "Clear {scope}",
@@ -76,9 +82,31 @@ export const en = {
     'To return to the config file, call deepseek_mode with mode: "config".',
   "mode.statusOnly": "status only reports the current mode; it does not switch.",
   "mode.invalid": "mode must be status / deepseek / native / config, got: {raw}",
+  "mode.missingKeyNote":
+    "DEEPSEEK_API_KEY is not configured yet, so DeepSeek search/fetch calls will fail until you add a key. " +
+    "Get one at https://platform.deepseek.com/api_keys, set DEEPSEEK_API_KEY (or options.apiKey), and restart OpenCode.",
+
+  // ---------- missing API key onboarding guide ----------
+  "guide.title": "DeepSeek API Key Setup",
+  "guide.summary": "Add your API key to enable web search, image search, and clean Markdown fetch.",
+  "guide.step1": "1. Create an API key at ",
+  "guide.step2": "2. Set the {env} environment variable (or write {option} in opencode.jsonc):",
+  "guide.step3": "3. Restart OpenCode, then click Re-check.",
+  "guide.openKeys": "Get API Key",
+  "guide.copyEnv": "Copy command",
+  "guide.recheck": "Re-check",
+  "guide.copied": "Copied environment variable command to clipboard.",
+  "guide.dialogBody":
+    "1. Create an API key: {url}\n" +
+    "2. Set the environment variable:\n" +
+    "   {cmd}\n" +
+    "   Or configure plugin options in opencode.jsonc:\n" +
+    "   {configSnippet}\n" +
+    "3. Restart OpenCode so the new process picks up the key.",
 
   // ---------- tool progress / bookkeeping ----------
   "progress.fetch": "DeepSeek Fetch: fetching {url}",
+  "progress.imageSearch": "DeepSeek Image Search: {label}",
   "fetch.source": "Source: {url}",
   "usage.reset": "Local stats cleared.",
   "reset.done": "Cleared {scope} stats.",
@@ -88,13 +116,13 @@ export const en = {
   "usage.report.title":
     "DeepSeek usage (local counts, estimated per successful request; current mode {mode}; ¥{price}/1000 requests)",
   "usage.report.line":
-    "{label}: searches {search} · fetches {fetch} · empty/failed {skipped} (empty {empty} / failed {failed}) · est. {cost}",
+    "{label}: searches {search} · images {image} · fetches {fetch} · empty/failed {skipped} (empty {empty} / failed {failed}) · est. {cost}",
   "usage.report.note":
     "Note: empty and failed requests are not billed; DeepSeek's account-side bill is authoritative, and these counts exclude other machines or tools.",
   "usage.label.today": "Today",
   "usage.label.month": "Month",
   "usage.label.total": "Total",
-  "usage.summary.line": "Search {search} · Fetch {fetch} · empty/failed {skipped} · {cost}",
+  "usage.summary.line": "Search {search} · Image {image} · Fetch {fetch} · empty/failed {skipped} · {cost}",
 
   // ---------- account balance (the card row and the desktop tooltip) ----------
   "balance.label": "Balance",
@@ -102,12 +130,15 @@ export const en = {
 
   // ---------- errors ----------
   "error.missingKey":
-    "DeepSeek API key is not configured. Set the DEEPSEEK_API_KEY environment variable " +
-    '(PowerShell: [Environment]::SetEnvironmentVariable("DEEPSEEK_API_KEY","sk-...","User")), ' +
-    'or write "apiKey": "{env:DEEPSEEK_API_KEY}" in the plugin options, then restart opencode.',
+    "DeepSeek API key is not configured. Get one at https://platform.deepseek.com/api_keys, then set DEEPSEEK_API_KEY " +
+    '(Windows PowerShell: [Environment]::SetEnvironmentVariable("DEEPSEEK_API_KEY","sk-...","User"); ' +
+    'macOS/Linux: export DEEPSEEK_API_KEY="sk-..."), ' +
+    'or write "apiKey": "{env:DEEPSEEK_API_KEY}" in plugin options, and restart OpenCode.',
   "error.http.400":
-    "Invalid DeepSeek request parameters (400){upstream}. Queries must be 1–128 characters; " +
+    "Invalid DeepSeek request parameters (400){upstream}. Queries must be 1–10000 characters; " +
     "Fetch URLs must be valid absolute http(s) URLs.",
+  "error.http.400.image":
+    "Invalid DeepSeek image search request (400){upstream}. Check the query, image URL/format (JPEG, PNG, GIF, WebP; 10–8192 px; ≤32 MiB), region coordinates, or content safety policy.",
   "error.http.401":
     "Invalid DeepSeek API key (401){upstream}. Check the DEEPSEEK_API_KEY environment variable or options.apiKey.",
   "error.http.402": "Insufficient DeepSeek account balance (402); failed requests are not billed. Top up and try again.",
@@ -115,9 +146,13 @@ export const en = {
   "error.http.404": "DeepSeek could not extract the page body (404){upstream}. Check that the link is reachable.{hint}",
   "error.http.408": "DeepSeek request timed out (408); one backoff retry also failed. Try again later.",
   "error.http.413": "DeepSeek request body too large (413). Shorten the input.",
+  "error.http.413.image":
+    "DeepSeek image search request body too large (413). Keep images ≤32 MiB and the request body ≤48 MiB.",
   "error.http.429":
     "DeepSeek rate limit hit (429; account limits: Search 100 QPS / Fetch 25 QPS); " +
     "one backoff retry also failed. Try again later.",
+  "error.http.503.image":
+    "DeepSeek image preprocessing service is busy (503); one backoff retry also failed. Try again shortly.",
   "error.http.5xx":
     "DeepSeek server error ({status}); one backoff retry also failed. " +
     'You can set options.mode to "native" to use native search for now.',
@@ -127,8 +162,31 @@ export const en = {
   "error.aborted": "DeepSeek request cancelled.",
   "error.timeout": "DeepSeek request timed out ({seconds}s). Try again.",
   "error.network": "Cannot reach {base} (network error: {message}). Check your network or proxy settings.",
-  "error.validate.queryEmpty": "Empty query: DeepSeek Search needs a non-empty query (1–128 characters).",
+  "error.validate.queryEmpty": "Empty query: DeepSeek Search needs a non-empty query (1–10000 characters).",
   "error.validate.queryLong": "Query too long ({length} characters, limit {max}); shorten it and retry.",
+  "error.validate.imageSearchInput":
+    "Provide either a query (text-to-image) or one image source: imageUrl, imagePath, imageBase64, or sessionImageIndex.",
+  "error.validate.imageSourceConflict":
+    "Only one image source may be provided: choose one of imageUrl, imagePath, imageBase64, or sessionImageIndex.",
+  "error.validate.imageRegionWithoutImage":
+    "region is only valid for image-to-image search; provide an image source alongside it.",
+  "error.validate.imageRegionInvalid":
+    "Invalid region: x_min, y_min, x_max, y_max must be finite numbers in [0, 1] with x_max > x_min and y_max > y_min.",
+  "error.validate.imageCount": "count must be an integer between 1 and 50.",
+  "error.validate.previewCount": "previewCount must be an integer between 0 and 5.",
+  "error.validate.imageUrlScheme": 'Invalid image URL: "{url}". DeepSeek Image Search only supports absolute http/https URLs.',
+  "error.validate.imageBase64Invalid": "Invalid base64 image data. Provide standard base64 or a base64 data URL.",
+  "error.validate.imageEmpty": "Image data is empty.",
+  "error.validate.imageFormat": "Unsupported image format. DeepSeek Image Search supports JPEG, PNG, GIF, and WebP only.",
+  "error.validate.imageCorrupt": "Cannot read image header dimensions. Verify that the image file is intact.",
+  "error.validate.imageTooLarge": "Image exceeds the {maxMiB} MiB limit. Resize or compress it and retry.",
+  "error.validate.imageDimensions":
+    "Image dimensions ({width}×{height} px) are outside the supported range ({min}–{max} px per side).",
+  "error.validate.imageReadFailed": 'Failed to read local image "{path}": {message}.',
+  "error.validate.sessionImageIndex": "sessionImageIndex must be a non-negative integer (0 = latest image).",
+  "error.validate.sessionImageMissing":
+    "Session image attachment #{index} was not found ({available} available). Paste/attach an image in the conversation first, or pass imagePath/imageUrl.",
+  "error.validate.requestTooLarge": "Image search request body exceeds the 48 MiB limit.",
   "error.validate.urlScheme": 'Invalid URL: "{url}". DeepSeek Fetch only supports absolute http/https URLs.',
   "error.validate.urlLong": "URL too long ({length} > {max} characters).",
   "error.validate.urlHost": 'URL has no host: "{url}".',
@@ -178,4 +236,11 @@ export const enHintForms: readonly string[] = [
   "Set DEEPSEEK_API_KEY",
   "Set API KEY",
   "Set KEY",
+]
+
+/** Three-row empty-state onboarding ladder for the terminal sidebar. */
+export const enEmptyKeyGuideLines: readonly (readonly string[])[] = [
+  ["1. Set DEEPSEEK_API_KEY", "Set DEEPSEEK_API_KEY", "Set API KEY", "Set KEY"],
+  ["2. platform.deepseek.com/api_keys", "2. platform.deepseek.com", "platform.deepseek.com", "deepseek.com", "Get Key"],
+  ["3. Restart OpenCode", "Restart OpenCode", "Restart"],
 ]

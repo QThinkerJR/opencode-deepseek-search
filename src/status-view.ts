@@ -59,6 +59,8 @@ export interface SidebarRows {
   readonly lines: readonly string[]
   /** Drives the state color in card.ts. */
   readonly tone: "on" | "off" | "warn" | "error" | "idle"
+  /** Optional hint for specialized renderers such as empty-state onboarding. */
+  readonly kind?: "missingKeyEmpty" | "missingKeyWithUsage"
 }
 
 // The product name in the headline: the user's wording, case included.
@@ -151,6 +153,18 @@ interface UsageLayout {
   readonly cost: number
 }
 
+function totalSearchCount(row: UsageCounts): number {
+  return row.search + (row.imageSearch ?? 0)
+}
+
+/** True when the ledger has recorded at least one call (or when an older server sends no counts). */
+export function hasRecordedUsage(status: SearchStatus | undefined): boolean {
+  if (!status) return false
+  if (!status.counts) return true
+  const total = status.counts.total
+  return total.search + (total.imageSearch ?? 0) + total.fetch + total.empty + total.failed > 0
+}
+
 /**
  * Column widths shared by the three usage rows. Counting digits is enough:
  * every count is a non-negative integer, so its width is its digit count. The
@@ -159,7 +173,7 @@ interface UsageLayout {
 function usageLayout(counts: Counts): UsageLayout {
   const rows = PERIODS.map((period) => counts[period])
   return {
-    search: Math.max(...rows.map((row) => String(row.search).length)),
+    search: Math.max(...rows.map((row) => String(totalSearchCount(row)).length)),
     fetch: Math.max(...rows.map((row) => String(row.fetch).length)),
     cost: Math.max(...rows.map((row) => money(row.costMicro).length)),
   }
@@ -182,7 +196,7 @@ function compactUsageRow(
   language: Language,
 ): string | undefined {
   const label = t(language, LABEL_KEY[period])
-  const search = String(counts.search).padStart(layout.search, " ")
+  const search = String(totalSearchCount(counts)).padStart(layout.search, " ")
   const fetch = String(counts.fetch).padStart(layout.fetch, " ")
   const cost = money(counts.costMicro).padStart(layout.cost, " ")
   const params = { label, search, fetch, cost }
@@ -219,7 +233,7 @@ function collapseUsageRow(counts: UsageCounts, layout: UsageLayout, maxColumns: 
   const cost = money(counts.costMicro)
   const candidates = [
     `${label} ${cost.padStart(layout.cost, " ")}`,
-    `${label} ${String(counts.search).padStart(layout.search, " ")}S`,
+    `${label} ${String(totalSearchCount(counts)).padStart(layout.search, " ")}S`,
     cost,
   ]
   for (const row of candidates) {
@@ -449,18 +463,49 @@ function actionRows(
   }
 }
 
+/** Fit a single action button (used by the empty-state setup guide). */
+function singleActionRows(
+  state: string,
+  shortState: string,
+  primary: string,
+  maxColumns: number,
+  allowActionBelow = true,
+): ActionRows {
+  const action = fitAction(primary, maxColumns)
+  const fit = fitTitle(state, shortState, maxColumns, textColumns(action), allowActionBelow)
+  if (fit.actionBelow || fit.title !== "") return { ...fit, action, resetAction: "" }
+  const trimmed = fitAction(primary, Math.max(1, maxColumns - TITLE_ACTION_GAP - 1))
+  return {
+    ...fitTitle(state, shortState, maxColumns, textColumns(trimmed), allowActionBelow),
+    action: trimmed,
+    resetAction: "",
+  }
+}
+
+/** Fit the three onboarding lines for the empty-state missing-key card. */
+function fitGuideLines(maxColumns: number, language: Language): readonly string[] {
+  const ladders = pack(language).emptyKeyGuideLines
+  if (maxColumns === Number.POSITIVE_INFINITY) return ladders.map((ladder) => ladder[0] ?? "")
+  return ladders.map((ladder) => {
+    for (const form of ladder) {
+      if (textColumns(form) <= maxColumns) return form
+    }
+    return clip(ladder[ladder.length - 1] ?? "", maxColumns)
+  })
+}
+
 export function sidebarRows(input: SidebarInput): SidebarRows {
   const { status, error, language } = input
   const maxColumns = input.maxColumns ?? DEFAULT_COLUMNS
-  // Every state that offers a click offers both actions; only the missing-key
-  // state, where no click can help, leaves the reset out.
+  // Every state that offers a click offers both actions; only the empty-state
+  // setup guide omits reset because there are no recorded counters to clear.
   const reset = t(language, "action.reset")
   const usage = status === undefined ? [] : usageLines(status, maxColumns, language)
   // Only the two states that really point at the account show it: an enabled
-  // takeover or an explicit native mode. A state where nothing is taken over, a
-  // missing key, or a failed read leaves the body to usage and the error reason.
+  // takeover or an explicit native mode with a configured key.
   const balance =
     status !== undefined &&
+    status.hasKey &&
     ((status.patched && status.hasKey) || status.mode === "native") &&
     status.balance !== undefined
       ? balanceRow(status.balance, maxColumns, language)
@@ -491,6 +536,46 @@ export function sidebarRows(input: SidebarInput): SidebarRows {
           lines: [shortMessage(error, maxColumns, language)],
           tone: "error",
         }
+  }
+
+  // Always surface friendly API-key onboarding first, regardless of mode.
+  if (!status.hasKey) {
+    const guide = t(language, "action.guide")
+    if (!hasRecordedUsage(status)) {
+      const fitted = singleActionRows(
+        t(language, "state.missingKey"),
+        t(language, "state.missingKeyShort"),
+        guide,
+        maxColumns,
+        true,
+      )
+      return {
+        ...fitted,
+        resetAction: undefined,
+        hint: undefined,
+        clickable: true,
+        lines: fitGuideLines(maxColumns, language),
+        tone: "warn",
+        kind: "missingKeyEmpty",
+      }
+    }
+    const hint = fitHint(maxColumns, language)
+    // Title + hint + 3 usage rows already consume 5 rows, so keep actions inline.
+    return {
+      ...actionRows(
+        t(language, "state.missingKey"),
+        t(language, "state.missingKeyShort"),
+        guide,
+        reset,
+        maxColumns,
+        false,
+      ),
+      hint,
+      clickable: true,
+      lines: usage,
+      tone: "warn",
+      kind: "missingKeyWithUsage",
+    }
   }
 
   if (status.patched && status.hasKey) {
@@ -527,33 +612,18 @@ export function sidebarRows(input: SidebarInput): SidebarRows {
       tone: "warn",
     }
   }
-  if (status.mode === "native") {
-    return {
-      ...actionRows(
-        t(language, "state.disabled"),
-        t(language, "state.disabledShort"),
-        t(language, "action.enable"),
-        reset,
-        maxColumns,
-        allowActionBelow,
-      ),
-      hint: undefined,
-      clickable: true,
-      lines,
-      tone: "off",
-    }
-  }
-  // A missing key is not something a click can fix, so the title row stands
-  // alone and the hint gets its own row directly under it. The env var name
-  // only survives on surfaces wide enough for it.
-  const hint = fitHint(maxColumns, language)
   return {
-    ...fitTitle(t(language, "state.missingKey"), t(language, "state.missingKeyShort"), maxColumns, undefined),
-    action: hint,
-    resetAction: undefined,
-    hint,
-    clickable: false,
+    ...actionRows(
+      t(language, "state.disabled"),
+      t(language, "state.disabledShort"),
+      t(language, "action.enable"),
+      reset,
+      maxColumns,
+      allowActionBelow,
+    ),
+    hint: undefined,
+    clickable: true,
     lines,
-    tone: "error",
+    tone: "off",
   }
 }

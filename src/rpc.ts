@@ -30,11 +30,13 @@ export function isLanguage(value: unknown): value is Language {
  */
 export type ResetPeriod = "today" | "month" | "total"
 
-// Shared by the today/month/total slots of `status.counts`.
+// Shared by the today/month/total slots of `status.counts`. `imageSearch` is
+// optional so older servers and clients stay wire-compatible.
 const USAGE_COUNTS_SCHEMA = {
   type: "object",
   properties: {
     search: { type: "integer" },
+    imageSearch: { type: "integer" },
     fetch: { type: "integer" },
     empty: { type: "integer" },
     failed: { type: "integer" },
@@ -157,6 +159,7 @@ export const DeepSeekRpc = {
 
 export interface UsageCounts {
   search: number
+  imageSearch?: number
   fetch: number
   empty: number
   failed: number
@@ -222,15 +225,20 @@ function isMode(value: unknown): value is SearchStatus["mode"] {
   return value === "deepseek" || value === "native"
 }
 
-/** Strict read of one counter bucket: all five fields, integers ≥ 0, finite cost. */
+/** Strict read of one counter bucket: five required fields, optional imageSearch, finite cost. */
 function readUsageCounts(value: unknown): UsageCounts | undefined {
   if (!isRecord(value)) return undefined
-  const { search, fetch, empty, failed, costMicro } = value
+  const { search, imageSearch, fetch, empty, failed, costMicro } = value
   for (const count of [search, fetch, empty, failed]) {
     if (typeof count !== "number" || !Number.isInteger(count) || count < 0) return undefined
   }
   if (typeof costMicro !== "number" || !Number.isFinite(costMicro) || costMicro < 0) return undefined
-  return { search, fetch, empty, failed, costMicro } as UsageCounts
+  const result: UsageCounts = { search, fetch, empty, failed, costMicro } as UsageCounts
+  if (imageSearch !== undefined) {
+    if (typeof imageSearch !== "number" || !Number.isInteger(imageSearch) || imageSearch < 0) return undefined
+    result.imageSearch = imageSearch
+  }
+  return result
 }
 
 /** Strict read of a cached balance snapshot: all six fields, currency normalized. */

@@ -3,6 +3,48 @@
 All notable changes to this package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [0.8.0] - 2026-12-30
+
+### Added
+
+- **Image search (`deepseek_image_search`)**: unified single tool supporting both `text_to_image` (pass `query`) and
+  `image_to_image` (pass one of `imageUrl`, `imagePath`, `imageBase64`, or `sessionImageIndex`, plus optional `query`
+  and normalized `region` crop coordinates in `[0, 1]`).
+- **Zero-dependency image validation (`src/image.ts`)**: sniffs JPEG/PNG/GIF/WebP magic bytes, parses header dimensions
+  (10–8,192 px per side), normalizes raw or `data:` base64 strings, and checks the 32 MiB image and 48 MiB request
+  body limits before sending requests.
+- **Session image attachment direct search (`src/session-images.ts`)**: bounded LRU cache fed by both `prompt` and
+  `context` session hooks so `sessionImageIndex: 0` searches the most recent image pasted/attached in the session.
+- **Automatic inline thumbnail previews**: `options.imagePreviewCount` (`0`–`5`, default `3`) and per-call
+  `previewCount` (`0`–`5`) fetch temporary previews without sending `Authorization` and return them as `FileContent`
+  data URLs so images display directly in the conversation timeline. Active models explicitly declared as text-only
+  (`capabilities.input` without `image`) skip previews automatically; failed thumbnails fall back to `image.url` and
+  backfill from subsequent results, with exact attached result indices noted in the Markdown output.
+- **Separated `imageSearch` usage tracking (U1)**: ledger (`usage/v1`) and RPC `status.counts` (optional,
+  backward-compatible) now track `imageSearch` separately; `deepseek_usage` and the desktop panel show it explicitly,
+  while the narrow TUI card merges `search + imageSearch` into `Search` to preserve the 8–80 column layout.
+- **Friendly missing-API-key onboarding**: when `DEEPSEEK_API_KEY` is absent, both sidebars enter a `warn` setup state
+  instead of showing zeroed usage rows — the desktop panel renders a guided card with a link to
+  `platform.deepseek.com/api_keys`, a copyable OS-specific command, and *Re-check*; the TUI card shows a compact
+  3-step guide with a `[Guide]` button and `/deepseek-search` menu entry; `deepseek_mode` appends a setup note.
+
+### Changed
+
+- Aligned Search API limits with the latest official docs: `query` and `ori_question` limits raised from `128` to
+  `10,000` Unicode code points (rejecting whitespace-only queries; session `ori_question` cache bounded to 2,000 chars).
+- Extended `httpError` with `image_search`-specific localized messages for `400` (including `Content Exists Risk`),
+  `413`, and `503` (retried once with backoff); image searches use a 60-second timeout.
+- Updated `scripts/smoke.ts` with `text_to_image`, `image_to_image` (official URL + `region`), and local PNG header
+  checks.
+
+### Fixed
+
+- Fixed desktop sidebar button text overflowing and colliding with sibling controls in narrow panels across all
+  locales (`en`, `ja`, `zh-CN`): shortened verbose action labels (`panel.label.on`/`off`/`warn` and `guide.copyEnv`)
+  and moved the full takeover/release descriptions into hover tooltips (`panel.help.on`/`off`/`warn`), set
+  `shrink: false` on panel/guide/period buttons, and enabled `wrap: true` on the action and reset-period rows (plus
+  the loading status text).
+
 ## [0.7.0] - 2026-12-18
 
 ### Fixed

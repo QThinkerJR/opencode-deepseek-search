@@ -18,10 +18,21 @@ import {
   type SearchStatus,
 } from "../rpc.ts"
 import { t } from "../i18n/index.ts"
+import { hasRecordedUsage } from "../status-view.ts"
 import { sidebarCard } from "./card.ts"
 
 const REFRESH_MS = 10_000
 const ERROR_MAX = 80
+const API_KEYS_URL = "https://platform.deepseek.com/api_keys"
+const CONFIG_SNIPPET = '"apiKey": "{env:DEEPSEEK_API_KEY}"'
+
+function envSetupCommand(): string {
+  const proc = (globalThis as { process?: { platform?: string } }).process
+  if (proc?.platform === "win32") {
+    return '[Environment]::SetEnvironmentVariable("DEEPSEEK_API_KEY", "sk-...", "User")'
+  }
+  return 'export DEEPSEEK_API_KEY="sk-..."'
+}
 
 export default Plugin.define({
   // Must match the server plugin id: slot keys and the RPC id derive from it.
@@ -112,13 +123,29 @@ export default Plugin.define({
       }
     }
 
+    async function openKeyGuide() {
+      await ctx.ui.dialog.alert({
+        title: t(language(), "guide.title"),
+        message: t(language(), "guide.dialogBody", {
+          url: API_KEYS_URL,
+          cmd: envSetupCommand(),
+          configSnippet: CONFIG_SNIPPET,
+        }),
+      })
+    }
+
     // The card labels the action it can really perform: switching the takeover
-    // when a status is known, retrying the read when it is not. A retry is a user
-    // action, so it refreshes the cached balance snapshot as well.
+    // when a status is known, opening the setup guide when the key is missing,
+    // or retrying the read when status failed. A retry is a user action, so it
+    // refreshes the cached balance snapshot as well.
     function toggle() {
       const current = status()
       if (!current || error()) {
         void refresh(true)
+        return
+      }
+      if (!current.hasKey) {
+        void openKeyGuide()
         return
       }
       void applyMode(current.mode === "deepseek" ? "native" : "deepseek")
@@ -127,6 +154,28 @@ export default Plugin.define({
     // Mouse row on the card is the primary switch; this menu is the fallback
     // entry point that always works (keymap command + `/deepseek-search` slash).
     async function openMenu() {
+      const current = status()
+      if (current && !current.hasKey) {
+        const options: Array<{ title: string; value: "guide" | "refresh" | "reset"; description: string }> = [
+          { title: t(language(), "dialog.guide"), value: "guide", description: t(language(), "dialog.guideDesc") },
+          { title: t(language(), "dialog.refresh"), value: "refresh", description: t(language(), "dialog.refreshDesc") },
+        ]
+        if (hasRecordedUsage(current)) {
+          options.push({
+            title: t(language(), "dialog.reset"),
+            value: "reset",
+            description: t(language(), "dialog.resetDesc"),
+          })
+        }
+        const choice = await ctx.ui.dialog.select<"guide" | "refresh" | "reset">({
+          title: t(language(), "dialog.title"),
+          options,
+        })
+        if (choice === "guide") await openKeyGuide()
+        else if (choice === "refresh") await refresh(true)
+        else if (choice === "reset") await resetStats()
+        return
+      }
       const choice = await ctx.ui.dialog.select<"deepseek" | "native" | "refresh" | "reset">({
         title: t(language(), "dialog.title"),
         options: [
@@ -135,7 +184,7 @@ export default Plugin.define({
           { title: t(language(), "dialog.refresh"), value: "refresh", description: t(language(), "dialog.refreshDesc") },
           { title: t(language(), "dialog.reset"), value: "reset", description: t(language(), "dialog.resetDesc") },
         ],
-        current: status()?.mode,
+        current: current?.mode,
       })
       if (choice === undefined) return
       // The dialog's refresh is an explicit "show me now", so it bypasses the

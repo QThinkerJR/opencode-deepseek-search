@@ -13,13 +13,14 @@ export const USAGE_KEY = "usage/v1"
 export const KEEP_DAYS = 60
 export const MICRO = 1_000_000
 
-export type Tally = "search" | "fetch" | "empty" | "failed"
+export type Tally = "search" | "imageSearch" | "fetch" | "empty" | "failed"
 
 // Index signatures keep both shapes assignable to the host's JSON type:
 // ctx.storage only accepts JSON-serialisable values.
 export interface UsageDay {
   [key: string]: number
   search: number
+  imageSearch: number
   fetch: number
   empty: number
   failed: number
@@ -33,7 +34,7 @@ export interface UsageLedger {
 }
 
 export function emptyDay(): UsageDay {
-  return { search: 0, fetch: 0, empty: 0, failed: 0, costMicro: 0 }
+  return { search: 0, imageSearch: 0, fetch: 0, empty: 0, failed: 0, costMicro: 0 }
 }
 
 export function emptyLedger(): UsageLedger {
@@ -54,6 +55,7 @@ function coerceDay(value: unknown): UsageDay {
   const v = (value ?? {}) as Record<string, unknown>
   return {
     search: num(v.search),
+    imageSearch: num(v.imageSearch),
     fetch: num(v.fetch),
     empty: num(v.empty),
     failed: num(v.failed),
@@ -82,7 +84,9 @@ export function applyTally(ledger: UsageLedger, kind: Tally, pricePerThousand: n
   const day = ledger.days[today] ?? emptyDay()
   day[kind] += 1
   // Only successful requests that returned payload are billed (docs).
-  if (kind === "search" || kind === "fetch") day.costMicro += costPerRequestMicro(pricePerThousand)
+  if (kind === "search" || kind === "imageSearch" || kind === "fetch") {
+    day.costMicro += costPerRequestMicro(pricePerThousand)
+  }
   ledger.days[today] = day
   const keys = Object.keys(ledger.days).sort()
   for (const stale of keys.slice(0, Math.max(0, keys.length - KEEP_DAYS))) delete ledger.days[stale]
@@ -115,6 +119,7 @@ export function sumDays(ledger: UsageLedger, pick: (key: string) => boolean): Us
   for (const [key, day] of Object.entries(ledger.days)) {
     if (!pick(key)) continue
     total.search += day.search
+    total.imageSearch += day.imageSearch
     total.fetch += day.fetch
     total.empty += day.empty
     total.failed += day.failed
@@ -139,6 +144,7 @@ export function formatUsage(
     t(language, "usage.report.line", {
       label,
       search: d.search,
+      image: d.imageSearch,
       fetch: d.fetch,
       skipped: d.empty + d.failed,
       empty: d.empty,
@@ -168,6 +174,7 @@ export function usageSummaryLines(
   const line = (d: UsageDay) =>
     t(language, "usage.summary.line", {
       search: d.search,
+      image: d.imageSearch,
       fetch: d.fetch,
       skipped: d.empty + d.failed,
       cost: formatYuan(d.costMicro),

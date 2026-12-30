@@ -2,8 +2,10 @@
 // (status-view.ts), built with the desktop declarative UI nodes instead of DOM.
 import { t, type Key } from "../i18n/index.ts"
 import type { BalanceStatus, Language, ResetPeriod, SearchStatus } from "../rpc.ts"
-import { CURRENCY_SYMBOL, sidebarRows, type SidebarRows } from "../status-view.ts"
+import { CURRENCY_SYMBOL, hasRecordedUsage, sidebarRows, type SidebarRows } from "../status-view.ts"
 import { ui } from "./host.ts"
+
+const API_KEYS_URL = "https://platform.deepseek.com/api_keys"
 
 export interface PanelSnapshot {
   readonly status: SearchStatus | undefined
@@ -11,6 +13,9 @@ export interface PanelSnapshot {
   readonly busy: boolean
   readonly resetOpen: boolean
   readonly language: Language
+  readonly envCommand: string
+  readonly onOpenKeys: () => void
+  readonly onCopyEnv: () => void
   readonly onToggle: () => void
   /**
    * `force` re-probes the server's balance cache; only a user action (the
@@ -40,6 +45,12 @@ const TONE_COLOR: Readonly<Record<Tone, Color>> = {
 const LABEL_KEY: Readonly<Record<Tone, Key>> = {
   on: "panel.label.on", off: "panel.label.off",
   warn: "panel.label.warn", error: "panel.label.error", idle: "panel.label.idle",
+}
+
+const HELP_KEY: Readonly<Partial<Record<Tone, Key>>> = {
+  on: "panel.help.on",
+  off: "panel.help.off",
+  warn: "panel.help.warn",
 }
 
 const ICON: Readonly<Record<Tone, IconName>> = {
@@ -104,20 +115,157 @@ function balanceTip(balance: BalanceStatus, language: Language): string | undefi
   return balance.currency === "USD" ? `${text} (USD)` : text
 }
 
+/** Render `text` with code-font highlights for known config identifiers. */
+function highlightIdentifiers(text: string): UiRichItem[] {
+  const re = /(DEEPSEEK_API_KEY|options\.apiKey|opencode\.jsonc)/g
+  const items: UiRichItem[] = []
+  let last = 0
+  let match: RegExpExecArray | null
+  while ((match = re.exec(text)) !== null) {
+    if (match.index > last) items.push(text.slice(last, match.index))
+    items.push({ text: match[0], mono: true, color: "text-base" })
+    last = match.index + match[0].length
+  }
+  if (last < text.length) items.push(text.slice(last))
+  return items
+}
+
+function renderMissingKeyGuide(props: PanelSnapshot): UiNode {
+  const language = props.language
+  const step2Text = t(language, "guide.step2", { env: "DEEPSEEK_API_KEY", option: "options.apiKey" })
+  return ui.frame(
+    { fill: "surface-1", border: "border-weak", radius: 8, pad: 12, mt: 14, gap: 8 },
+    [
+      ui.text(t(language, "guide.title"), { size: 13, weight: 600, color: "text-strong", wrap: true }),
+      ui.text(t(language, "guide.summary"), { size: 12, color: "text-weak", wrap: true }),
+      ui.col({ gap: 6, mt: 2 }, [
+        ui.rich(
+          [
+            t(language, "guide.step1"),
+            {
+              text: "platform.deepseek.com/api_keys",
+              color: "text-interactive",
+              underline: true,
+              href: API_KEYS_URL,
+            },
+          ],
+          { size: 12, color: "text-weak", wrap: true, onLink: () => props.onOpenKeys() },
+        ),
+        ui.rich(highlightIdentifiers(step2Text), { size: 12, color: "text-weak", wrap: true }),
+        ui.frame(
+          { fill: "bg-weak", border: "border-weak", radius: 6, px: 8, py: 6, scrollX: true },
+          [ui.text(props.envCommand, { size: 11, mono: true, color: "text-base", wrap: true })],
+        ),
+        ui.text(t(language, "guide.step3"), { size: 12, color: "text-weak", wrap: true }),
+      ]),
+      ui.row({ gap: 8, wrap: true, align: "center", mt: 4 }, [
+        ui.button({
+          text: t(language, "guide.openKeys"),
+          variant: "contrast",
+          size: "small",
+          shrink: false,
+          onPress: () => props.onOpenKeys(),
+        }),
+        ui.button({
+          text: t(language, "guide.copyEnv"),
+          variant: "neutral",
+          size: "small",
+          shrink: false,
+          onPress: () => props.onCopyEnv(),
+        }),
+        ui.button({
+          text: t(language, "guide.recheck"),
+          icon: "refresh",
+          variant: "neutral",
+          size: "small",
+          shrink: false,
+          disabled: props.busy,
+          loading: props.busy,
+          onPress: () => props.onRefresh(true),
+        }),
+      ]),
+    ],
+  )
+}
+
+function renderUsageTable(lines: readonly string[], language: Language, balance: BalanceStatus | undefined): UiNode[] {
+  const nodes: UiNode[] = []
+  nodes.push(ui.divider({ color: "border-weak", mt: 16 }))
+  for (const line of lines) {
+    const parts = splitLine(line)
+    const label = parts.label
+    const labelNode = ui.text(label, {
+      size: 11,
+      color: "text-weak",
+      tracking: /^[\x20-\x7E]+$/.test(label) ? 0.8 : undefined,
+      shrink: false,
+    })
+    if (parts.chunks.length === 0) {
+      nodes.push(ui.row({ align: "center", py: 10 }, [labelNode]))
+    } else {
+      const chunks = ui.row(
+        { gap: 10, wrap: true, justify: "end", align: "center", grow: 1, minW: 0 },
+        parts.chunks.map((chunk) => {
+          // A money chunk must never wrap apart from its digits, and it is
+          // the only chunk that reads at full weight.
+          const money = /^[¥$]/.test(chunk)
+          return ui.text(chunk, {
+            size: 13,
+            mono: true,
+            tabular: true,
+            weight: money ? 500 : 400,
+            color: money ? "text-strong" : "text-weak",
+            wrap: true,
+          })
+        }),
+      )
+      nodes.push(ui.row({ gap: 12, align: "center", justify: "between", py: 10 }, [labelNode, chunks]))
+    }
+    nodes.push(ui.divider({ color: "border-weak" }))
+  }
+
+  if (balance !== undefined) {
+    const label = t(language, "balance.label")
+    const tip = balanceTip(balance, language)
+    const amount = ui.text(`${CURRENCY_SYMBOL[balance.currency] ?? ""}${balance.totalBalance}`, {
+      size: 14,
+      mono: true,
+      tabular: true,
+      weight: 500,
+      color: balance.isAvailable ? "text-strong" : "status-warning",
+    })
+    nodes.push(
+      ui.row({ gap: 12, align: "center", justify: "between", pt: 10, pb: 4 }, [
+        ui.text(label, {
+          size: 11,
+          color: "text-weak",
+          tracking: /^[\x20-\x7E]+$/.test(label) ? 0.8 : undefined,
+          shrink: false,
+        }),
+        tip !== undefined ? ui.tooltip({ side: "bottom" }, [amount, ui.text(tip)]) : amount,
+      ]),
+    )
+    nodes.push(ui.divider({ color: "border-weak" }))
+  }
+  return nodes
+}
+
 export function renderPanel(props: PanelSnapshot): UiNode {
   const language = props.language
   const rows = sidebarRows({ status: props.status, error: props.error, maxColumns: Infinity, language })
   const tone = rows.tone
   const ink = TONE_COLOR[tone]
 
+  const missingKey = props.status !== undefined && !props.status.hasKey
+  const showUsage = props.status !== undefined && (!missingKey || hasRecordedUsage(props.status))
+
   /**
    * The account block mirrors the view model's own emit condition (enabled or
-   * native mode), so `lines` ends with the balance row exactly when this is
-   * defined and the usage table must stop before it. The block renders from the
-   * structured payload, not from re-parsing the line.
+   * native mode with a key), so the usage table stops before the balance row.
    */
   const account = props.status?.balance
-  const balance = account !== undefined && (tone === "on" || tone === "off") ? account : undefined
+  const balance =
+    !missingKey && account !== undefined && (tone === "on" || tone === "off") ? account : undefined
 
   const children: UiNode[] = []
 
@@ -144,112 +292,65 @@ export function renderPanel(props: PanelSnapshot): UiNode {
       children.push(
         ui.row({ gap: 8, align: "center", mt: 14 }, [
           ui.loader({ size: 16 }),
-          ui.text(t(language, "panel.loading"), { size: 12, color: "text-weak" }),
+          ui.text(t(language, "panel.loading"), { size: 12, color: "text-weak", wrap: true, grow: 1, minW: 0 }),
         ]),
       )
+    }
+  } else if (missingKey) {
+    children.push(renderMissingKeyGuide(props))
+    if (showUsage) {
+      children.push(...renderUsageTable(rows.lines, language, undefined))
     }
   } else {
     const lines = balance !== undefined ? rows.lines.slice(0, -1) : rows.lines
-    children.push(ui.divider({ color: "border-weak", mt: 16 }))
-    for (const line of lines) {
-      const parts = splitLine(line)
-      const label = parts.label
-      const labelNode = ui.text(label, {
-        size: 11,
-        color: "text-weak",
-        tracking: /^[\x20-\x7E]+$/.test(label) ? 0.8 : undefined,
-        shrink: false,
-      })
-      if (parts.chunks.length === 0) {
-        children.push(ui.row({ align: "center", py: 10 }, [labelNode]))
-      } else {
-        const chunks = ui.row(
-          { gap: 10, wrap: true, justify: "end", align: "center", grow: 1, minW: 0 },
-          parts.chunks.map((chunk) => {
-            // A money chunk must never wrap apart from its digits, and it is
-            // the only chunk that reads at full weight.
-            const money = /^[¥$]/.test(chunk)
-            return ui.text(chunk, {
-              size: 13,
-              mono: true,
-              tabular: true,
-              weight: money ? 500 : 400,
-              color: money ? "text-strong" : "text-weak",
-              wrap: true,
-            })
-          }),
-        )
-        children.push(ui.row({ gap: 12, align: "center", justify: "between", py: 10 }, [labelNode, chunks]))
-      }
-      children.push(ui.divider({ color: "border-weak" }))
-    }
-
-    if (balance !== undefined) {
-      const label = t(language, "balance.label")
-      const tip = balanceTip(balance, language)
-      const amount = ui.text(`${CURRENCY_SYMBOL[balance.currency] ?? ""}${balance.totalBalance}`, {
-        size: 14,
-        mono: true,
-        tabular: true,
-        weight: 500,
-        color: balance.isAvailable ? "text-strong" : "status-warning",
-      })
-      children.push(
-        ui.row({ gap: 12, align: "center", justify: "between", pt: 10, pb: 4 }, [
-          ui.text(label, {
-            size: 11,
-            color: "text-weak",
-            tracking: /^[\x20-\x7E]+$/.test(label) ? 0.8 : undefined,
-            shrink: false,
-          }),
-          tip !== undefined ? ui.tooltip({ side: "bottom" }, [amount, ui.text(tip)]) : amount,
-        ]),
-      )
-      children.push(ui.divider({ color: "border-weak" }))
-    }
+    children.push(...renderUsageTable(lines, language, balance))
   }
 
-  if (!rows.clickable) {
+  if (!missingKey && !rows.clickable) {
     children.push(ui.rich(helpItems(rows.action), { size: 12, color: "text-weak", mt: 16, wrap: true }))
   }
 
   const actions: UiNode[] = []
-  if (rows.clickable && tone !== "idle") {
+  if (!missingKey && rows.clickable && tone !== "idle") {
+    const helpKey = HELP_KEY[tone]
     actions.push(
       ui.button({
         text: t(language, LABEL_KEY[tone]),
         icon: ICON[tone],
         variant: actionVariant(tone),
+        help: helpKey !== undefined ? t(language, helpKey) : undefined,
+        helpSide: "bottom",
         disabled: props.busy,
         loading: props.busy,
-        shrink: true,
-        minW: 0,
+        shrink: false,
         onPress: () => props.onToggle(),
       }),
     )
   }
-  if (tone !== "idle") {
+  if (tone !== "idle" && (!missingKey || showUsage)) {
     actions.push(
       ui.button({
         text: t(language, "panel.reset"),
         icon: "trash",
-        variant: actionVariant(tone),
+        variant: missingKey ? "neutral" : actionVariant(tone),
         disabled: props.busy,
         shrink: false,
         onPress: () => props.onResetToggle(),
       }),
     )
   }
-  children.push(ui.row({ gap: 8, align: "center", mt: 18 }, actions))
+  if (actions.length > 0) {
+    children.push(ui.row({ gap: 8, wrap: true, align: "center", mt: 18 }, actions))
+  }
 
-  if (props.resetOpen && tone !== "idle") {
+  if (props.resetOpen && tone !== "idle" && (!missingKey || showUsage)) {
     const resetButtons: UiNode[] = RESET_PERIODS.map((period) =>
       ui.button({
         text: t(language, SCOPE_KEY[period]),
         variant: "neutral",
         size: "small",
         grow: 1,
-        shrink: true,
+        shrink: false,
         disabled: props.busy,
         onPress: () => props.onReset(period),
       }),
@@ -268,7 +369,7 @@ export function renderPanel(props: PanelSnapshot): UiNode {
     )
     children.push(
       ui.row(
-        { gap: 6, align: "center", mt: 8, role: "group", label: t(language, "panel.reset") },
+        { gap: 6, wrap: true, align: "center", mt: 8, role: "group", label: t(language, "panel.reset") },
         resetButtons,
       ),
     )

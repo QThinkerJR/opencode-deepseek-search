@@ -99,10 +99,12 @@ function assertRowsFit(rows: SidebarRows, width = SIDEBAR_COLUMNS) {
   assert.ok(titleColumns(rows) <= width, `title row fits at ${width}: ${rows.title}`)
   if (rows.clickable) {
     assert.ok(textColumns(rows.action) <= width, `action fits at ${width}: ${rows.action}`)
-    assert.ok(
-      rows.resetAction !== undefined && textColumns(rows.resetAction) <= width,
-      `reset fits at ${width}: ${rows.resetAction}`,
-    )
+    if (rows.kind !== "missingKeyEmpty") {
+      assert.ok(
+        rows.resetAction !== undefined && textColumns(rows.resetAction) <= width,
+        `reset fits at ${width}: ${rows.resetAction}`,
+      )
+    }
     if (!rows.actionBelow) {
       assert.ok(headerColumns(rows) <= width, `inline header fits at ${width}: ${headerColumns(rows)}`)
     }
@@ -166,16 +168,39 @@ test("a requested takeover that did not patch warns and can be released", () => 
   assertRowsFit(rows)
 })
 
-test("a missing API key reports the fix on its own row instead of an action", () => {
-  const rows = rowsAt({ ...STATUS, hasKey: false })
-  assert.equal(rows.tone, "error")
-  assert.equal(rows.clickable, false, "there is nothing to click")
-  assert.equal(rows.actionBelow, false, "no action, so no action row")
-  assert.equal(rows.resetAction, undefined, "the menu already offers the reset here")
-  assert.ok(rows.hint?.includes("KEY"), "hint names the missing key")
-  assert.equal(rows.action, rows.hint, "the desktop still reads the fix copy")
+const ZERO_BUCKET = { search: 0, imageSearch: 0, fetch: 0, empty: 0, failed: 0, costMicro: 0 }
+const EMPTY_COUNTS = { today: ZERO_BUCKET, month: ZERO_BUCKET, total: ZERO_BUCKET }
+
+test("a missing API key with no recorded usage renders a friendly empty-state guide", () => {
+  const rows = rowsAt({ ...STATUS, hasKey: false, counts: EMPTY_COUNTS })
+  assert.equal(rows.tone, "warn")
+  assert.equal(rows.kind, "missingKeyEmpty")
+  assert.equal(rows.clickable, true, "guide button is clickable")
+  assert.equal(rows.action, "[引导]")
+  assert.equal(rows.resetAction, undefined, "no recorded stats to reset")
+  assert.equal(rows.hint, undefined)
   assert.equal(rows.lines.length, 3)
-  assert.equal(cardRows(rows), 5, "title, hint, and three usage rows")
+  assert.ok(rows.lines[0]?.includes("DEEPSEEK_API_KEY"))
+  assert.ok(rows.lines[1]?.includes("platform.deepseek.com"))
+  assert.ok(cardRows(rows) <= 5)
+  assertRowsFit(rows)
+
+  // Native mode without a key also enters the friendly guide state.
+  const nativeMissing = rowsAt({ ...STATUS, mode: "native", patched: false, hasKey: false, counts: EMPTY_COUNTS })
+  assert.equal(nativeMissing.kind, "missingKeyEmpty")
+  assert.equal(nativeMissing.tone, "warn")
+})
+
+test("a missing API key with historical usage keeps the usage rows and setup hint within five rows", () => {
+  const rows = rowsAt({ ...STATUS, hasKey: false })
+  assert.equal(rows.tone, "warn")
+  assert.equal(rows.kind, "missingKeyWithUsage")
+  assert.equal(rows.clickable, true)
+  assert.equal(rows.actionBelow, false, "title + hint + 3 usage rows already fill 5 rows")
+  assert.equal(rows.resetAction, "[重置]")
+  assert.ok(rows.hint?.includes("KEY"), "hint names the missing key")
+  assert.equal(rows.lines.length, 3)
+  assert.equal(cardRows(rows), 5)
   assertRowsFit(rows)
 })
 
@@ -189,7 +214,7 @@ test("the desktop keeps the verbose copy and the full key hint", () => {
   assert.equal(rows.resetAction, "[重置]", "the reset is fitted beside the action")
   const missingKey = rowsAt({ ...STATUS, hasKey: false }, Number.POSITIVE_INFINITY)
   assert.ok(missingKey.hint?.includes("DEEPSEEK_API_KEY"), "wide surfaces name the env var")
-  assert.equal(missingKey.resetAction, undefined, "the hint state has no reset")
+  assert.equal(missingKey.resetAction, "[重置]", "historical usage can still be cleared")
 })
 
 test("an error string replaces the body and reports the error tone", () => {
@@ -238,9 +263,12 @@ test("the headline names the plugin with the user's wording", () => {
   assert.ok(!wide.title.includes("搜索"), "the old name is gone")
   assert.ok(wide.title.startsWith("DeepSeek"), "DeepSeek stays capitalized")
 
-  const missingKey = rowsAt({ ...STATUS, hasKey: false }, SIDEBAR_COLUMNS)
-  assert.equal(missingKey.title, `${FULL_NAME} · 未配置 API Key`)
-  assert.equal(titleColumns(missingKey), SIDEBAR_COLUMNS, "name and state fill 40 columns")
+  const missingKeyEmpty = rowsAt({ ...STATUS, hasKey: false, counts: EMPTY_COUNTS }, SIDEBAR_COLUMNS)
+  assert.equal(missingKeyEmpty.title, `${FULL_NAME} · 未配置 API Key`)
+  assert.equal(titleColumns(missingKeyEmpty), SIDEBAR_COLUMNS, "empty guide wraps action below so full title survives")
+
+  const missingKeyWithUsage = rowsAt({ ...STATUS, hasKey: false }, SIDEBAR_COLUMNS)
+  assert.equal(missingKeyWithUsage.title, `${SHORT_NAME} · 未配置 API Key`, "inline actions shrink title at 40 cols")
 })
 
 test("the action pair leaves the title row before the wording is shortened", () => {
@@ -350,6 +378,7 @@ test("every state that can be clicked offers the reset beside its action", () =>
     rowsAt(STATUS, 40),
     rowsAt({ ...STATUS, mode: "native", source: "config", patched: false }, 40),
     rowsAt({ ...STATUS, patched: false }, 40),
+    rowsAt({ ...STATUS, hasKey: false }, 40),
     rowsAt(undefined, 40),
     rowsAt(undefined, 40, "RPC 不可用"),
   ]
@@ -357,9 +386,9 @@ test("every state that can be clicked offers the reset beside its action", () =>
     assert.equal(rows.clickable, true)
     assert.equal(rows.resetAction, "[重置]", "the reset label sits beside the action")
   }
-  const missing = rowsAt({ ...STATUS, hasKey: false }, 40)
-  assert.equal(missing.clickable, false)
-  assert.equal(missing.resetAction, undefined, "no action row, so no reset either")
+  const emptyMissing = rowsAt({ ...STATUS, hasKey: false, counts: EMPTY_COUNTS }, 40)
+  assert.equal(emptyMissing.clickable, true)
+  assert.equal(emptyMissing.resetAction, undefined, "empty state has no counters to reset")
 })
 
 test("the reset keeps its hit area at every width the card can be drawn", () => {
@@ -723,4 +752,21 @@ test("a USD balance renders the dollar sign the server reported", () => {
 test("a server amount is shown verbatim, never re-rounded", () => {
   const rows = rowsAt({ ...STATUS, balance: { ...BALANCE, totalBalance: "0.00" } }, 40)
   assert.equal(rows.lines[3], "余额 ¥0.00")
+})
+
+test("terminal usage rows combine text search and image search counts into Search", () => {
+  const combined = rowsAt(
+    {
+      ...STATUS,
+      counts: {
+        today: { search: 2, imageSearch: 3, fetch: 1, empty: 0, failed: 0, costMicro: 30_000 },
+        month: { search: 4, imageSearch: 6, fetch: 1, empty: 0, failed: 0, costMicro: 55_000 },
+        total: { search: 4, imageSearch: 6, fetch: 1, empty: 0, failed: 0, costMicro: 55_000 },
+      },
+    },
+    SIDEBAR_COLUMNS,
+  )
+  assert.match(combined.lines[0] ?? "", /Search\s+5\s+Fetch\s+1/)
+  assert.match(combined.lines[1] ?? "", /Search\s+10\s+Fetch\s+1/)
+  assert.match(combined.lines[2] ?? "", /Search\s+10\s+Fetch\s+1/)
 })

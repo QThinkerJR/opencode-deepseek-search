@@ -12,23 +12,39 @@
 //
 // Options: mode, apiKey, count, fetchMaxChars, pricePerThousand.
 
+import { readFile, stat } from "node:fs/promises"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { Plugin } from "@opencode/plugin"
 import type { Result as ToolResult, ToolContext } from "@opencode/plugin/promise/tool"
 import type { RpcRegistration } from "@opencode/plugin/promise/rpc"
 import {
+  DEFAULT_IMAGE_PREVIEW_COUNT,
+  MAX_PREVIEW_COUNT,
   deepseekBalance,
   deepseekFetch,
+  deepseekImageSearch,
   deepseekSearch,
+  fetchInlineThumbnails,
+  formatImageSearchResults,
   formatSearchResults,
-  MAX_ORI_CHARS,
   missingKeyMessage,
+  modelSupportsImageInput,
+  resolvePreviewCount,
+  sliceUnicode,
+  validateImageRegion,
   validateQuery,
   validateUrl,
+  type ImageRegion,
+  type ImageSearchQueryImage,
+  type ModelImageSupport,
   type SearchExtras,
   type SearchResult,
 } from "./deepseek.ts"
+import { MAX_IMAGE_BYTES, MAX_IMAGE_DIM, MIN_IMAGE_DIM, inspectImageBytes, normalizeBase64 } from "./image.ts"
 import { resolveLanguage, t } from "./i18n/index.ts"
-import { DeepSeekRpc, type BalanceRead, type ModeSwitchResult, type ResetPeriod, type ResetResult, type SearchStatus } from "./rpc.ts"
+import { DeepSeekRpc, type BalanceRead, type ResetPeriod, type ResetResult, type ModeSwitchResult, type SearchStatus } from "./rpc.ts"
+import { SessionImageStore } from "./session-images.ts"
 import {
   USAGE_KEY,
   applyTally,
@@ -47,12 +63,16 @@ import {
 
 const PROVIDER_ID = "deepseek"
 const SEARCH_TOOL = "websearch"
+const IMAGE_SEARCH_TOOL = "deepseek_image_search"
 const FETCH_TOOL = "deepseek_fetch"
 const USAGE_TOOL = "deepseek_usage"
 const MODE_TOOL = "deepseek_mode"
 // Host storage is global to the installation and survives restarts, so the
 // `deepseek_mode` switch outlives the process without touching the config file.
 const MODE_KEY = "mode/v1"
+// Cap cached user prompts per session to keep memory bounded while still giving
+// the Search API generous intent context.
+const ORI_CAPTURE_MAX_CHARS = 2_000
 
 type Mode = "deepseek" | "native"
 type ModeAction = "status" | Mode | "config"
@@ -60,11 +80,28 @@ type ModeAction = "status" | Mode | "config"
 const SEARCH_TOOL_DESCRIPTION =
   "Search the web using DeepSeek Search. Use this for current information beyond knowledge cutoff." +
   `\n\nThe current year is ${new Date().getFullYear()}. Use this year when searching for recent information or current events.` +
-  "\n\nThe query supports search operators (they count toward the 128-character limit): " +
+  "\n\nThe query supports search operators (they count toward the 10,000-character limit): " +
   "site:github.com limits results to a site (combine with OR, e.g. site:github.com OR site:npmjs.com); " +
   '-site:example.com excludes a site; bare word or -"quoted phrase" excludes matches; ' +
   '"exact phrase" matches exactly; lang:zh,en limits languages; ' +
   "after:2025-01-01 and before:2026 limit by publish date. Combine several operators in one query."
+
+function imageSearchToolDescription(defaultPreviewCount: number): string {
+  const defaultBehavior =
+    defaultPreviewCount > 0
+      ? `By default, up to ${defaultPreviewCount} inline thumbnail preview(s) are attached automatically for vision-capable models so images appear directly in the conversation timeline (text-only models skip previews automatically). `
+      : "Inline thumbnail previews are disabled by default (options.imagePreviewCount = 0); pass `previewCount` (1–5) to attach previews for vision-capable models. "
+  return (
+    "Search for images using DeepSeek Image Search. Supports both text-to-image (pass `query`) and " +
+    "image-to-image (pass exactly one of `imageUrl`, `imagePath`, `imageBase64`, or `sessionImageIndex`, " +
+    "with optional `query` and `region` crop coordinates in [0, 1]). " +
+    "Use `sessionImageIndex: 0` to search the most recent image pasted/attached in the current session. " +
+    defaultBehavior +
+    "Only pass `previewCount` (0–5) when overriding the default count or disabling previews. " +
+    "When previews are attached, summarize the displayed images and source links directly without asking whether to download them. " +
+    "Returned temporary image/thumbnail links expire in 7 days."
+  )
+}
 
 // Pure parser: the caller decides how to surface an invalid value (tool error
 // vs. RPC result), so the message can be localized at that call site.
@@ -98,6 +135,36 @@ function readQuery(input: unknown): string {
   return typeof (input as { query?: unknown } | undefined)?.query === "string"
     ? (input as { query: string }).query.trim()
     : ""
+}
+
+function isOutsideWorkspace(workspaceDir: string, resolvedPath: string): boolean {
+  const rel = path.relative(workspaceDir, resolvedPath)
+  return rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)
+}
+
+function imageInspectErrorMessage(
+  reason: "empty" | "unsupported_format" | "corrupt" | "too_large" | "dimensions_out_of_range",
+  language: ReturnType<typeof resolveLanguage>["language"],
+  width?: number,
+  height?: number,
+): string {
+  switch (reason) {
+    case "empty":
+      return t(language, "error.validate.imageEmpty")
+    case "unsupported_format":
+      return t(language, "error.validate.imageFormat")
+    case "corrupt":
+      return t(language, "error.validate.imageCorrupt")
+    case "too_large":
+      return t(language, "error.validate.imageTooLarge", { maxMiB: Math.round(MAX_IMAGE_BYTES / (1024 * 1024)) })
+    case "dimensions_out_of_range":
+      return t(language, "error.validate.imageDimensions", {
+        width: width ?? 0,
+        height: height ?? 0,
+        min: MIN_IMAGE_DIM,
+        max: MAX_IMAGE_DIM,
+      })
+  }
 }
 
 // Search results are rendered by `formatSearchResults`; nothing else of the
@@ -134,6 +201,7 @@ export default Plugin.define({
     // The env fallback is what makes a bare `plugins: ["<package>"]` entry usable.
     const apiKey = str(opt.apiKey) ?? readEnvValue("DEEPSEEK_API_KEY") ?? ""
     const count = int(opt.count, 5, 1, 50)
+    const imagePreviewCount = int(opt.imagePreviewCount, DEFAULT_IMAGE_PREVIEW_COUNT, 0, MAX_PREVIEW_COUNT)
     const fetchMaxChars = int(opt.fetchMaxChars, 30_000, 500, 200_000)
     const pricePerThousand = int(opt.pricePerThousand, 5, 0, 10_000)
     const localization = str(opt.localization)
@@ -162,34 +230,181 @@ export default Plugin.define({
         notifyChanged()
         const today = ledger.days[dayKey()] ?? emptyDay()
         console.error(
-          `[deepseek-search] usage: today search=${today.search} fetch=${today.fetch} ${formatYuan(today.costMicro)}`,
+          `[deepseek-search] usage: today search=${today.search} image=${today.imageSearch} fetch=${today.fetch} ${formatYuan(today.costMicro)}`,
         )
       }).catch(() => {})
     }
 
-    // Best-effort capture of each session's most recent user prompt, sent as the
-    // DeepSeek `ori_question` intent hint. Clamped here at capture time so long
-    // pasted prompts cannot inflate the cache; empty prompts never overwrite a
-    // stored value. The map is capped, and JS Map re-assignment keeps insertion
-    // order, so eviction drops the oldest session.
+    // Best-effort capture of each session's most recent user prompt and attached
+    // images. Prompts feed `ori_question`; images enable `sessionImageIndex` in
+    // `deepseek_image_search`. Both maps are bounded in memory.
     const ORI_SESSION_CAP = 64
     const oriBySession = new Map<string, string>()
+    const modelBySession = new Map<string, { providerID: string; id: string }>()
+    const sessionImages = new SessionImageStore()
     let promptHook: { dispose: () => Promise<void> } | undefined
+    let contextHook: { dispose: () => Promise<void> } | undefined
     try {
       promptHook = await ctx.session.hook("prompt", (p) => {
         const text = p.prompt?.text?.trim()
-        if (!text) return
-        if (oriBySession.size >= ORI_SESSION_CAP && !oriBySession.has(p.sessionID)) {
-          const oldest = oriBySession.keys().next().value
-          if (oldest !== undefined) oriBySession.delete(oldest)
+        if (text) {
+          if (oriBySession.size >= ORI_SESSION_CAP && !oriBySession.has(p.sessionID)) {
+            const oldest = oriBySession.keys().next().value
+            if (oldest !== undefined) oriBySession.delete(oldest)
+          }
+          oriBySession.set(p.sessionID, sliceUnicode(text, ORI_CAPTURE_MAX_CHARS))
         }
-        oriBySession.set(p.sessionID, text.slice(0, MAX_ORI_CHARS))
+        sessionImages.recordFromPromptFiles(p.sessionID, p.prompt?.files)
       })
     } catch (e) {
       console.error(
-        `[deepseek-search] prompt hook unavailable; ori_question will be omitted ` +
+        `[deepseek-search] prompt hook unavailable; ori_question and prompt-hook image capture will be omitted ` +
           `(${e instanceof Error ? e.message : String(e)})`,
       )
+    }
+    try {
+      contextHook = await ctx.session.hook("context", (c) => {
+        if (c.model?.providerID && c.model?.id) {
+          if (modelBySession.size >= ORI_SESSION_CAP && !modelBySession.has(c.sessionID)) {
+            const oldest = modelBySession.keys().next().value
+            if (oldest !== undefined) modelBySession.delete(oldest)
+          }
+          modelBySession.set(c.sessionID, { providerID: c.model.providerID, id: c.model.id })
+        }
+        sessionImages.recordFromContextMessages(c.sessionID, c.messages)
+      })
+    } catch (e) {
+      console.error(
+        `[deepseek-search] context hook unavailable; materialized media attachments will not be captured ` +
+          `(${e instanceof Error ? e.message : String(e)})`,
+      )
+    }
+
+    const MODEL_LIST_TTL_MS = 60_000
+    let modelListCache: { data: ReadonlyArray<{ providerID: string; id: string; modelID: string; capabilities?: { input?: readonly string[] } }>; at: number } | undefined
+    let modelListInFlight: Promise<ReadonlyArray<{ providerID: string; id: string; modelID: string; capabilities?: { input?: readonly string[] } }>> | undefined
+
+    const loadModels = async () => {
+      const now = Date.now()
+      if (modelListCache && now - modelListCache.at < MODEL_LIST_TTL_MS) return modelListCache.data
+      if (modelListInFlight) return modelListInFlight
+      const pending = ctx.model
+        .list()
+        .then((res) => {
+          const data = Array.isArray(res?.data) ? res.data : []
+          modelListCache = { data, at: Date.now() }
+          return data
+        })
+        .catch(() => modelListCache?.data ?? [])
+        .finally(() => {
+          modelListInFlight = undefined
+        })
+      modelListInFlight = pending
+      return pending
+    }
+
+    const detectSessionImageSupport = async (sessionID: string): Promise<ModelImageSupport> => {
+      let ref = modelBySession.get(sessionID)
+      if (!ref) {
+        try {
+          const info = await ctx.session.get({ sessionID: sessionID as never })
+          if (info?.model?.providerID && info?.model?.id) {
+            ref = { providerID: info.model.providerID, id: info.model.id }
+            modelBySession.set(sessionID, ref)
+          }
+        } catch {
+          /* fall back to unknown */
+        }
+      }
+      if (!ref) return "unknown"
+      const models = await loadModels()
+      const matched = models.find(
+        (m) => m.providerID === ref.providerID && (m.id === ref.id || m.modelID === ref.id),
+      )
+      return matched ? modelSupportsImageInput(matched.capabilities?.input) : "unknown"
+    }
+
+    const resolveLocalImageBase64 = async (rawPath: string, context: ToolContext): Promise<string> => {
+      let target = rawPath.trim()
+      if (/^file:\/\//i.test(target)) {
+        try {
+          target = fileURLToPath(target)
+        } catch (e) {
+          throw new Error(
+            t(language, "error.validate.imageReadFailed", {
+              path: rawPath,
+              message: e instanceof Error ? e.message : String(e),
+            }),
+          )
+        }
+      }
+      const resolved = path.resolve(ctx.location.directory, target)
+      if (isOutsideWorkspace(ctx.location.directory, resolved)) {
+        await ctx.permission.assert({
+          sessionID: context.sessionID,
+          agent: context.agent,
+          action: IMAGE_SEARCH_TOOL,
+          resources: [resolved],
+          save: ["*"],
+          metadata: { imagePath: resolved },
+          source: { type: "tool", messageID: context.messageID, id: context.id },
+        })
+      }
+      let fileSize: number
+      try {
+        const info = await stat(resolved)
+        if (!info.isFile()) {
+          throw new Error("path is not a regular file")
+        }
+        fileSize = info.size
+      } catch (e) {
+        throw new Error(
+          t(language, "error.validate.imageReadFailed", {
+            path: rawPath,
+            message: e instanceof Error ? e.message : String(e),
+          }),
+        )
+      }
+      if (fileSize === 0) throw new Error(t(language, "error.validate.imageEmpty"))
+      if (fileSize > MAX_IMAGE_BYTES) {
+        throw new Error(
+          t(language, "error.validate.imageTooLarge", { maxMiB: Math.round(MAX_IMAGE_BYTES / (1024 * 1024)) }),
+        )
+      }
+      let bytes: Buffer
+      try {
+        bytes = await readFile(resolved)
+      } catch (e) {
+        throw new Error(
+          t(language, "error.validate.imageReadFailed", {
+            path: rawPath,
+            message: e instanceof Error ? e.message : String(e),
+          }),
+        )
+      }
+      const inspected = inspectImageBytes(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength))
+      if (!inspected.ok) {
+        throw new Error(imageInspectErrorMessage(inspected.reason, language, inspected.width, inspected.height))
+      }
+      return bytes.toString("base64")
+    }
+
+    const resolveBase64Image = (rawBase64: string): string => {
+      const normalized = normalizeBase64(rawBase64)
+      if (!normalized.ok) {
+        if (normalized.reason === "empty") throw new Error(t(language, "error.validate.imageEmpty"))
+        if (normalized.reason === "too_large") {
+          throw new Error(
+            t(language, "error.validate.imageTooLarge", { maxMiB: Math.round(MAX_IMAGE_BYTES / (1024 * 1024)) }),
+          )
+        }
+        throw new Error(t(language, "error.validate.imageBase64Invalid"))
+      }
+      const inspected = inspectImageBytes(normalized.bytes)
+      if (!inspected.ok) {
+        throw new Error(imageInspectErrorMessage(inspected.reason, language, inspected.width, inspected.height))
+      }
+      return normalized.base64
     }
 
     const runSearch = async (
@@ -294,7 +509,8 @@ export default Plugin.define({
             ? t(language, "mode.suffix.patched")
             : t(language, "mode.suffix.notPatched")
           : t(language, "mode.suffix.native")
-      return t(language, "mode.report", { mode, source, suffix })
+      const report = t(language, "mode.report", { mode, source, suffix })
+      return apiKey ? report : `${report}\n\n${t(language, "mode.missingKeyNote")}`
     }
 
     // Shared by the `deepseek_mode` tool and the RPC `setMode` method. The
@@ -339,6 +555,227 @@ export default Plugin.define({
 
       // The built-in webfetch is deliberately NOT overridden: a losing override
       // would break fetching entirely, while `deepseek_fetch` next to it is safe.
+      editor.add({
+        name: IMAGE_SEARCH_TOOL,
+        description: imageSearchToolDescription(imagePreviewCount),
+        input: {
+          type: "object",
+          properties: {
+            query: {
+              type: "string",
+              description: "Text query (1–10000 Unicode chars). Required for text-to-image; optional refinement for image-to-image.",
+            },
+            imageUrl: {
+              type: "string",
+              description: "Absolute http(s) URL of the query image for image-to-image search (mutually exclusive with other image sources).",
+            },
+            imagePath: {
+              type: "string",
+              description: "Local image path (relative to workspace or absolute) or file:// URI for image-to-image search.",
+            },
+            imageBase64: {
+              type: "string",
+              description: "Raw standard base64 or base64 data URL of the query image (JPEG/PNG/GIF/WebP, 10–8192 px, <=32 MiB).",
+            },
+            sessionImageIndex: {
+              type: "integer",
+              minimum: 0,
+              description: "Index of a recent image attached in this session (0 = latest image).",
+            },
+            region: {
+              type: "object",
+              description: "Optional crop box in normalized [0, 1] coordinates (image-to-image only).",
+              properties: {
+                x_min: { type: "number", minimum: 0, maximum: 1 },
+                y_min: { type: "number", minimum: 0, maximum: 1 },
+                x_max: { type: "number", minimum: 0, maximum: 1 },
+                y_max: { type: "number", minimum: 0, maximum: 1 },
+              },
+              additionalProperties: false,
+            },
+            count: {
+              type: "integer",
+              minimum: 1,
+              maximum: 50,
+              description: "Number of results to return (1–50; defaults to plugin options.count).",
+            },
+            previewCount: {
+              type: "integer",
+              minimum: 0,
+              maximum: MAX_PREVIEW_COUNT,
+              description:
+                `Inline thumbnail previews to attach (0–${MAX_PREVIEW_COUNT}). ` +
+                `Omit to use plugin default (${imagePreviewCount}) automatically for vision-capable models (0 for text-only models).`,
+            },
+          },
+          additionalProperties: false,
+        },
+        execute: async (input, context) => {
+          const raw = (input ?? {}) as Record<string, unknown>
+          const rawCount = raw.count
+          let reqCount = count
+          if (rawCount !== undefined) {
+            if (typeof rawCount !== "number" || !Number.isInteger(rawCount) || rawCount < 1 || rawCount > 50) {
+              throw new Error(t(language, "error.validate.imageCount"))
+            }
+            reqCount = rawCount
+          }
+
+          const rawPreview = raw.previewCount
+          let explicitPreview: number | undefined
+          if (rawPreview !== undefined) {
+            if (
+              typeof rawPreview !== "number" ||
+              !Number.isInteger(rawPreview) ||
+              rawPreview < 0 ||
+              rawPreview > MAX_PREVIEW_COUNT
+            ) {
+              throw new Error(t(language, "error.validate.previewCount"))
+            }
+            explicitPreview = rawPreview
+          }
+
+          const hasUrl = raw.imageUrl !== undefined && raw.imageUrl !== null && String(raw.imageUrl).trim() !== ""
+          const hasPath = raw.imagePath !== undefined && raw.imagePath !== null && String(raw.imagePath).trim() !== ""
+          const hasBase64 =
+            raw.imageBase64 !== undefined && raw.imageBase64 !== null && String(raw.imageBase64).trim() !== ""
+          const hasSessionImage = raw.sessionImageIndex !== undefined && raw.sessionImageIndex !== null
+          const sourceCount = [hasUrl, hasPath, hasBase64, hasSessionImage].filter(Boolean).length
+          if (sourceCount > 1) throw new Error(t(language, "error.validate.imageSourceConflict"))
+
+          const rawQuery = typeof raw.query === "string" ? raw.query.trim() : undefined
+          const hasQuery = rawQuery !== undefined && rawQuery.length > 0
+          const hasRegion = raw.region !== undefined && raw.region !== null
+
+          if (sourceCount === 0) {
+            if (hasRegion) throw new Error(t(language, "error.validate.imageRegionWithoutImage"))
+            if (!hasQuery) throw new Error(t(language, "error.validate.imageSearchInput"))
+            const problem = validateQuery(rawQuery, language)
+            if (problem) throw new Error(problem)
+          } else if (raw.query !== undefined) {
+            if (typeof raw.query !== "string") throw new Error(t(language, "error.validate.queryEmpty"))
+            if (rawQuery && rawQuery.length > 0) {
+              const problem = validateQuery(rawQuery, language)
+              if (problem) throw new Error(problem)
+            } else if (raw.query.length > 0) {
+              throw new Error(t(language, "error.validate.queryEmpty"))
+            }
+          }
+
+          let region: ImageRegion | undefined
+          if (hasRegion) {
+            const check = validateImageRegion(raw.region, language)
+            if (!check.ok) throw new Error(check.error)
+            region = check.region
+          }
+
+          let image: ImageSearchQueryImage | undefined
+          let progressLabel = rawQuery ?? ""
+          if (hasUrl) {
+            const url = String(raw.imageUrl).trim()
+            const problem = validateUrl(url, language, "image")
+            if (problem) throw new Error(problem)
+            image = { url, ...(region ? { region } : {}) }
+            progressLabel = rawQuery ? `${rawQuery} (image URL)` : url
+          } else if (hasPath) {
+            const imagePath = String(raw.imagePath).trim()
+            const base64 = await resolveLocalImageBase64(imagePath, context)
+            image = { base64, ...(region ? { region } : {}) }
+            progressLabel = rawQuery ? `${rawQuery} (${path.basename(imagePath)})` : path.basename(imagePath)
+          } else if (hasBase64) {
+            const base64 = resolveBase64Image(String(raw.imageBase64))
+            image = { base64, ...(region ? { region } : {}) }
+            progressLabel = rawQuery ? `${rawQuery} (base64 image)` : "base64 image"
+          } else if (hasSessionImage) {
+            const rawIndex = raw.sessionImageIndex
+            if (typeof rawIndex !== "number" || !Number.isInteger(rawIndex) || rawIndex < 0) {
+              throw new Error(t(language, "error.validate.sessionImageIndex"))
+            }
+            const entry = sessionImages.get(context.sessionID, rawIndex)
+            if (!entry) {
+              throw new Error(
+                t(language, "error.validate.sessionImageMissing", {
+                  index: rawIndex,
+                  available: sessionImages.count(context.sessionID),
+                }),
+              )
+            }
+            if (entry.source.type === "url") {
+              const problem = validateUrl(entry.source.url, language, "image")
+              if (problem) throw new Error(problem)
+              image = { url: entry.source.url, ...(region ? { region } : {}) }
+            } else if (entry.source.type === "file") {
+              const base64 = await resolveLocalImageBase64(entry.source.path, context)
+              image = { base64, ...(region ? { region } : {}) }
+            } else {
+              const base64 = resolveBase64Image(entry.source.base64)
+              image = { base64, ...(region ? { region } : {}) }
+            }
+            const labelName = entry.name ?? `session image #${rawIndex}`
+            progressLabel = rawQuery ? `${rawQuery} (${labelName})` : labelName
+          }
+
+          const searchType = image ? "image_to_image" : "text_to_image"
+          const oriQuestion = oriBySession.get(context.sessionID)
+          try {
+            await context.progress({ status: t(language, "progress.imageSearch", { label: progressLabel }) })
+            const results = await deepseekImageSearch(
+              {
+                ...(hasQuery ? { query: rawQuery } : {}),
+                ...(image ? { image } : {}),
+                count: reqCount,
+                extras: { oriQuestion, localization },
+              },
+              apiKey,
+              language,
+              context.signal,
+            )
+            tally(results.length > 0 ? "imageSearch" : "empty")
+            const modelImageSupport: ModelImageSupport =
+              explicitPreview === undefined && imagePreviewCount > 0 && results.length > 0
+                ? await detectSessionImageSupport(context.sessionID)
+                : "unknown"
+            const previewPlan = resolvePreviewCount({
+              explicit: explicitPreview,
+              defaultCount: imagePreviewCount,
+              modelImageSupport,
+            })
+            const thumbs =
+              previewPlan.count > 0 && results.length > 0
+                ? await fetchInlineThumbnails(results, previewPlan.count, context.signal)
+                : []
+            const markdown = formatImageSearchResults(results, {
+              attachedIndices: thumbs.map((thumb) => thumb.index),
+              skippedTextOnly: previewPlan.skippedTextOnly,
+            })
+            const metadata = {
+              provider: PROVIDER_ID,
+              type: searchType,
+              count: results.length,
+              previews: thumbs.length,
+            }
+            if (thumbs.length > 0) {
+              return {
+                content: [
+                  { type: "text" as const, text: markdown },
+                  ...thumbs.map((thumb) => ({
+                    type: "file" as const,
+                    uri: thumb.dataUrl,
+                    mime: thumb.mime,
+                    name: thumb.name,
+                  })),
+                ],
+                metadata,
+              }
+            }
+            return { content: markdown, metadata }
+          } catch (e) {
+            tally("failed")
+            throw e instanceof Error ? e : new Error(String(e))
+          }
+        },
+      })
+
       editor.add({
         name: FETCH_TOOL,
         description:
@@ -552,7 +989,7 @@ export default Plugin.define({
     // Load marker for diagnostics; never logs the key itself.
     console.error(
       `[deepseek-search] loaded: mode=${mode} source=${overrideMode ? "override" : "config"} ` +
-        `apiKey=${apiKey ? "present" : "MISSING"} count=${count} ` +
+        `apiKey=${apiKey ? "present" : "MISSING"} count=${count} imagePreviewCount=${imagePreviewCount} ` +
         `searchTool=${searchToolPatched ? "deepseek" : "untouched"}` +
         ` localization=${localization ? "set" : "unset"}`,
     )
@@ -570,6 +1007,9 @@ export default Plugin.define({
 
     return async () => {
       await promptHook?.dispose()
+      await contextHook?.dispose()
+      modelBySession.clear()
+      sessionImages.clear()
     }
   },
 })

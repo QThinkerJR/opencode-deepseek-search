@@ -43,13 +43,17 @@ const BALANCE: BalanceStatus = {
   fetchedAt: 1_700_000_000_000,
 }
 
+const ZERO_BUCKET = { search: 0, imageSearch: 0, fetch: 0, empty: 0, failed: 0, costMicro: 0 }
+const EMPTY_COUNTS = { today: ZERO_BUCKET, month: ZERO_BUCKET, total: ZERO_BUCKET }
+
 const VARIANTS: readonly { name: string; status: SearchStatus | undefined; error?: string }[] = [
   { name: "enabled", status: STATUS },
   { name: "enabled+balance", status: { ...STATUS, balance: BALANCE } },
   { name: "enabled+balance unavailable", status: { ...STATUS, balance: { ...BALANCE, isAvailable: false } } },
   { name: "disabled", status: { ...STATUS, mode: "native", source: "config", patched: false } },
   { name: "unpatched", status: { ...STATUS, patched: false } },
-  { name: "missing key", status: { ...STATUS, hasKey: false } },
+  { name: "missing key empty", status: { ...STATUS, hasKey: false, counts: EMPTY_COUNTS } },
+  { name: "missing key with usage", status: { ...STATUS, hasKey: false } },
   { name: "loading", status: undefined },
   { name: "error", status: undefined, error: "rpc failed: connection reset" },
 ]
@@ -58,8 +62,10 @@ const VARIANTS: readonly { name: string; status: SearchStatus | undefined; error
 function headerColumns(rows: SidebarRows): number {
   const title = (rows.glyph ? GLYPH_COLUMNS : 0) + textColumns(rows.title)
   if (!rows.clickable) return title
-  const action = textColumns(rows.action)
-  return rows.actionBelow ? Math.max(title, action) : title + ACTION_GAP + action
+  const reset = rows.resetAction
+  const actions =
+    reset === undefined || reset === "" ? textColumns(rows.action) : textColumns(rows.action) + ACTION_GAP + textColumns(reset)
+  return rows.actionBelow ? Math.max(title, actions) : title + ACTION_GAP + actions
 }
 
 /**
@@ -104,7 +110,8 @@ test("every language fits every variant from the card floor to a wide sidebar", 
           language,
         })
         // Only states with a body of numbers must keep a digit on every row.
-        assertFits(rows, width, `${language}/${variant.name}`, variant.status !== undefined)
+        const expectsDigits = variant.status !== undefined && rows.kind !== "missingKeyEmpty"
+        assertFits(rows, width, `${language}/${variant.name}`, expectsDigits)
       }
     }
   }
@@ -199,10 +206,17 @@ test("each language renders its own state wording and action verb", () => {
 
 test("a missing key names the environment variable in every language when it fits", () => {
   for (const language of LOCALES) {
+    const empty = sidebarRows({ status: { ...STATUS, hasKey: false, counts: EMPTY_COUNTS }, maxColumns: 80, language })
+    assert.equal(empty.clickable, true, `${language}: guide action is clickable`)
+    assert.equal(empty.kind, "missingKeyEmpty")
+    assert.equal(empty.resetAction, undefined, `${language}: empty state hides reset`)
+    assert.ok(empty.lines[0]?.includes("DEEPSEEK_API_KEY"), `${language}: empty guide names env var: ${empty.lines[0]}`)
+
     const wide = sidebarRows({ status: { ...STATUS, hasKey: false }, maxColumns: 80, language })
-    assert.equal(wide.clickable, false, `${language}: nothing to click`)
+    assert.equal(wide.clickable, true, `${language}: guide and reset remain clickable`)
+    assert.equal(wide.kind, "missingKeyWithUsage")
     assert.ok(wide.hint?.includes("DEEPSEEK_API_KEY"), `${language}: wide hint names the variable: ${wide.hint}`)
-    assert.equal(wide.action, wide.hint, `${language}: the desktop reads the fix copy`)
+    assert.ok(wide.resetAction !== undefined && wide.resetAction.length > 0, `${language}: reset survives`)
 
     const narrow = sidebarRows({ status: { ...STATUS, hasKey: false }, maxColumns: 10, language })
     assert.ok((narrow.hint?.length ?? 0) > 0, `${language}: even the narrowest hint is not blank`)
